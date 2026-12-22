@@ -1288,6 +1288,79 @@ class TestAppImprovements(unittest.TestCase):
         self.assertEqual(mvp2, "BotPlayer")
         self.assertEqual(score2, 99.5)
 
+    def test_match_recap_embed_includes_role_and_archetype_rating_breakdown(self):
+        from rating_engine import evaluate_match_lineup_and_mvp
+        from bot import build_match_recap_embed
+
+        record = {
+            "match_id": "NA1_BREAKDOWN_1",
+            "date": "2026-12-22 06:26",
+            "mode": "Normal Draft",
+            "result": "WIN",
+            "duration_min": 30.0,
+            "squad_players": ["Aditya", "Joao/Brazil"],
+            "lineup": {
+                "Top": {
+                    "player": "Aditya",
+                    "is_squad": True,
+                    "champion": "Chogath",
+                    "kills": 10,
+                    "deaths": 5,
+                    "assists": 9,
+                    "damage": 39170,
+                    "cs": 210,
+                    "vision": 28,
+                    "damage_taken": 42000,
+                    "damage_mitigated": 50000,
+                    "turret_damage": 8000,
+                    "turret_takedowns": 3,
+                    "cc_score": 45,
+                    "kill_participation": 0.55,
+                },
+                "Mid": {
+                    "player": "RandomMid#NA1",
+                    "is_squad": False,
+                    "champion": "Ahri",
+                    "kills": 5,
+                    "deaths": 4,
+                    "assists": 7,
+                    "damage": 22000,
+                    "cs": 190,
+                    "vision": 20,
+                },
+                "Bot": {
+                    "player": "Joao/Brazil",
+                    "is_squad": True,
+                    "champion": "Lucian",
+                    "kills": 23,
+                    "deaths": 7,
+                    "assists": 13,
+                    "damage": 68166,
+                    "cs": 250,
+                    "vision": 24,
+                    "turret_damage": 11000,
+                    "turret_takedowns": 4,
+                    "kill_participation": 0.80,
+                },
+            },
+        }
+        evaluate_match_lineup_and_mvp(record)
+        self.assertIn("role_rating", record["lineup"]["Top"])
+        self.assertIn("archetype_rating", record["lineup"]["Top"])
+        self.assertIn("role_rating", record["lineup"]["Bot"])
+        self.assertIn("archetype_rating", record["lineup"]["Bot"])
+
+        embed = build_match_recap_embed(record)
+        breakdown_field = next((f for f in embed.fields if "Rating Breakdown" in f.name), None)
+        self.assertIsNotNone(breakdown_field)
+        self.assertIn("Aditya", breakdown_field.value)
+        self.assertIn("Top", breakdown_field.value)
+        self.assertIn("(55%)", breakdown_field.value)
+        self.assertIn("(45%)", breakdown_field.value)
+        self.assertIn("Joao/Brazil", breakdown_field.value)
+        self.assertIn("Marksman", breakdown_field.value)
+        self.assertNotIn("RandomMid#NA1", breakdown_field.value)
+
 
 if __name__ == "__main__":
     unittest.main()

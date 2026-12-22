@@ -604,19 +604,31 @@ def score_player_in_match(
 
     weighted_sum = 0.0
     active_weight_total = 0.0
+    role_weighted_sum = 0.0
+    role_weight_total = 0.0
+    arch_weighted_sum = 0.0
+    arch_weight_total = 0.0
     active_pillars = {}
     raw_active_weights = {}
 
     for p_name, p_val in raw_pillars.items():
         if p_val < 0:
             continue
-        blended_w = (role_w.get(p_name, 0.15) * 0.55) + (arch_w.get(p_name, 0.15) * 0.45)
+        rw = role_w.get(p_name, 0.15)
+        aw = arch_w.get(p_name, 0.15)
+        blended_w = (rw * 0.55) + (aw * 0.45)
         weighted_sum += p_val * blended_w
         active_weight_total += blended_w
+        role_weighted_sum += p_val * rw
+        role_weight_total += rw
+        arch_weighted_sum += p_val * aw
+        arch_weight_total += aw
         active_pillars[p_name] = round(p_val, 1)
         raw_active_weights[p_name] = blended_w
 
     base_score = (weighted_sum / active_weight_total) if active_weight_total > 0 else combat_score
+    role_base = (role_weighted_sum / role_weight_total) if role_weight_total > 0 else base_score
+    arch_base = (arch_weighted_sum / arch_weight_total) if arch_weight_total > 0 else base_score
     norm_weights = {
         k: round((w / active_weight_total), 4) if active_weight_total > 0 else 0.0
         for k, w in raw_active_weights.items()
@@ -633,6 +645,8 @@ def score_player_in_match(
     outcome_adj = 2.5 if is_win else -1.5
     raw_final_score = _clamp(base_score - death_penalty + outcome_adj, 15.0, 99.5)
     final_score = round(raw_final_score, 1)
+    role_score = round(_clamp(role_base - death_penalty + outcome_adj, 15.0, 99.5), 1)
+    archetype_score = round(_clamp(arch_base - death_penalty + outcome_adj, 15.0, 99.5), 1)
 
     # Determine standout badge
     highlight = _determine_player_highlight(role, archetype, pdata, active_pillars, kda, kp)
@@ -658,6 +672,8 @@ def score_player_in_match(
     return {
         "rating": final_score,
         "raw_rating": raw_final_score,
+        "role_rating": role_score,
+        "archetype_rating": archetype_score,
         "grade": rating_to_grade(final_score),
         "archetype": archetype,
         "highlight": highlight,
@@ -714,6 +730,8 @@ def evaluate_match_lineup_and_mvp(record: dict) -> Tuple[str, float, Dict[str, A
             continue
         eval_res = score_player_in_match(role, pdata, record)
         pdata["rating"] = eval_res["rating"]
+        pdata["role_rating"] = eval_res.get("role_rating", eval_res["rating"])
+        pdata["archetype_rating"] = eval_res.get("archetype_rating", eval_res["rating"])
         pdata["grade"] = eval_res["grade"]
         pdata["archetype"] = eval_res["archetype"]
         pdata["highlight"] = eval_res["highlight"]

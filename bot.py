@@ -1506,9 +1506,10 @@ def build_match_recap_embed(record: dict) -> discord.Embed:
         color=color
     )
 
-    # Lineup display
+    # Lineup display + Role vs Champion Archetype breakdown
     lineup = record.get("lineup", {})
     lineup_rows = []
+    breakdown_rows = []
     for role in ["Top", "Jungle", "Mid", "Bot", "Support"]:
         pinfo = lineup.get(role)
         if pinfo:
@@ -1522,17 +1523,39 @@ def build_match_recap_embed(record: dict) -> discord.Embed:
             highlight_badge = f" *[{pinfo['highlight']}]*" if pinfo.get("highlight") and is_squad else ""
             row = f"{star}**{role}**: **{pinfo['player']}** ({pinfo['champion']} `{pinfo['kills']}/{pinfo['deaths']}/{pinfo['assists']}`){rating_badge}{highlight_badge}"
             if is_squad:
+                eval_fallback = None
                 short_tip = pinfo.get("short_tip") or (pinfo.get("coaching") or {}).get("short_tip")
-                if not short_tip:
-                    short_tip = score_player_in_match(role, pinfo, record).get("short_tip", "")
+                role_rating = pinfo.get("role_rating")
+                arch_rating = pinfo.get("archetype_rating")
+                archetype = pinfo.get("archetype")
+                if not short_tip or role_rating is None or arch_rating is None or not archetype:
+                    eval_fallback = score_player_in_match(role, pinfo, record)
+                    short_tip = short_tip or eval_fallback.get("short_tip", "")
+                    if role_rating is None:
+                        role_rating = eval_fallback.get("role_rating")
+                    if arch_rating is None:
+                        arch_rating = eval_fallback.get("archetype_rating")
+                    archetype = archetype or eval_fallback.get("archetype", "Flex")
                 if short_tip:
                     row += f"\n> `↳ {short_tip}`"
+                if role_rating is not None and arch_rating is not None:
+                    arch_label = str(archetype).capitalize()
+                    total_r = pinfo.get("rating")
+                    total_str = f" (`{total_r}`)" if total_r is not None else ""
+                    breakdown_rows.append(
+                        f"**{pinfo['player']}**{total_str}: {role} `{role_rating}` (55%) • {arch_label} `{arch_rating}` (45%)"
+                    )
             lineup_rows.append(row)
     if lineup_rows:
         lineup_text = "\n".join(lineup_rows)
         if len(lineup_text) > 1024:
             lineup_text = lineup_text[:1021] + "..."
         embed.add_field(name="Squad Lineup", value=lineup_text, inline=False)
+    if breakdown_rows:
+        breakdown_text = "\n".join(breakdown_rows)
+        if len(breakdown_text) > 1024:
+            breakdown_text = breakdown_text[:1021] + "..."
+        embed.add_field(name="📊 Rating Breakdown (55% Role / 45% Kit)", value=breakdown_text, inline=False)
 
     # Botlane synergy highlight
     bot_p = lineup.get("Bot")
