@@ -23,6 +23,7 @@ CHAMPION_CLASS_MAP: Dict[str, Tuple[str, ...]] = {
     "milio": ("enchanter",),
     "nami": ("enchanter",),
     "renata": ("enchanter",),
+    "sona": ("enchanter",),
     "soraka": ("enchanter",),
     "taric": ("enchanter", "warden"),
     "yuumi": ("enchanter",),
@@ -34,6 +35,7 @@ CHAMPION_CLASS_MAP: Dict[str, Tuple[str, ...]] = {
     "morgana": ("catcher",),
     "rakan": ("catcher",),
     "thresh": ("catcher",),
+    "zyra": ("catcher",),
 
     # Fighter: Juggernauts
     "aatrox": ("juggernaut",),
