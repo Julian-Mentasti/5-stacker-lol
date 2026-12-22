@@ -1527,19 +1527,18 @@ def build_match_recap_embed(record: dict) -> discord.Embed:
                 short_tip = pinfo.get("short_tip") or (pinfo.get("coaching") or {}).get("short_tip")
                 role_rating = pinfo.get("role_rating")
                 arch_rating = pinfo.get("archetype_rating")
-                archetype = pinfo.get("archetype")
-                if not short_tip or role_rating is None or arch_rating is None or not archetype:
+                arch_label = pinfo.get("archetype_label")
+                if not short_tip or role_rating is None or arch_rating is None or not arch_label:
                     eval_fallback = score_player_in_match(role, pinfo, record)
                     short_tip = short_tip or eval_fallback.get("short_tip", "")
                     if role_rating is None:
                         role_rating = eval_fallback.get("role_rating")
                     if arch_rating is None:
                         arch_rating = eval_fallback.get("archetype_rating")
-                    archetype = archetype or eval_fallback.get("archetype", "Flex")
+                    arch_label = arch_label or eval_fallback.get("archetype_label") or str(eval_fallback.get("archetype", "Flex")).capitalize()
                 if short_tip:
                     row += f"\n> `↳ {short_tip}`"
                 if role_rating is not None and arch_rating is not None:
-                    arch_label = str(archetype).capitalize()
                     total_r = pinfo.get("rating")
                     total_str = f" (`{total_r}`)" if total_r is not None else ""
                     breakdown_rows.append(

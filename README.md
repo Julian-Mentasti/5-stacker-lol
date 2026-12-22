@@ -76,24 +76,29 @@ Instead of judging every player strictly by KDA or raw damage, each participant 
 | **5. Utility, CC & Team Enablement** | Crowd control score per minute (`timeCCingOthers`), effective ally healing & shielding (`effectiveHealAndShielding`), `saveAllyFromDeath`, `immobilizeAndKillWithAlly`, and `pickKillWithAlly`. |
 | **6. Vision, Economy & Lane Dominance** | Role-normalized CS/min and Vision Score/min (`visionScore`), plus laning leads (`laningPhaseGoldExpAdvantage`, `maxCsAdvantageOnLaneOpponent`, `controlWardsPlaced`, `wardTakedowns`). |
 
-#### Blended Role (55%) + Champion Kit Archetype (45%) Weighting
-A player's pillar weights are dynamically blended from **55% Assigned Role** (`Top`, `Jungle`, `Mid`, `Bot`, `Support`) and **45% Champion Kit Archetype** (`marksman`, `mage`, `assassin`, `splitpusher`, `bruiser`, `tank`, `enchanter`, `catcher`):
+#### Blended Role (55%) + Official LoL Wiki Champion Subclass (45%) Weighting
+A player's pillar weights are dynamically blended from **55% Assigned Role** (`Top`, `Jungle`, `Mid`, `Bot`, `Support`) and **45% Official LoL Wiki Champion Subclass** (7 parent classes → 13 subclasses, with **60/40 primary/secondary blending** for the 19 official dual-subclass hybrids and kit-matched functional profiles for the 14 `Specialist` champions):
 
-| Role / Archetype | Combat | Damage | Objective | Frontline | Utility | Macro / Vision |
+| Role / Official Subclass | Combat | Damage | Objective | Frontline | Utility | Macro / Vision |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Role: Top** | 22% | 20% | 20% | 20% | 6% | 12% |
-| **Role: Jungle** | 24% | 14% | 28% | 12% | 10% | 12% |
-| **Role: Mid** | 28% | 30% | 12% | 5% | 10% | 15% |
-| **Role: Bot (ADC)** | 26% | 36% | 14% | 4% | 4% | 16% |
-| **Role: Support** | 20% | 6% | 8% | 10% | 32% | 24% |
-| *Archetype: Marksman* | 30% | 38% | 12% | 0% | 0% | 20% |
-| *Archetype: Mage* | 28% | 36% | 8% | 0% | 14% | 14% |
-| *Archetype: Assassin* | 40% | 34% | 8% | 0% | 6% | 12% |
-| *Archetype: Splitpusher* | 22% | 20% | 34% | 8% | 0% | 16% |
-| *Archetype: Bruiser* | 28% | 22% | 16% | 20% | 4% | 10% |
-| *Archetype: Tank* | 18% | 6% | 12% | 34% | 22% | 8% |
-| *Archetype: Enchanter* | 18% | 4% | 6% | 4% | 46% | 22% |
-| *Archetype: Catcher* | 22% | 6% | 8% | 16% | 30% | 18% |
+| **Role: Top** | 22% | 20% | 20% | 22% | 8% | 8% |
+| **Role: Jungle** | 22% | 14% | 30% | 12% | 12% | 10% |
+| **Role: Mid** | 26% | 32% | 12% | 6% | 12% | 12% |
+| **Role: Bot (ADC)** | 26% | 36% | 14% | 4% | 6% | 14% |
+| **Role: Support** | 20% | 8% | 8% | 12% | 28% | 24% |
+| *Controller: Enchanter* | 18% | 4% | 6% | 6% | 40% | 26% |
+| *Controller: Catcher* | 20% | 8% | 8% | 12% | 30% | 22% |
+| *Fighter: Juggernaut* | 22% | 22% | 24% | 20% | 5% | 7% |
+| *Fighter: Diver* | 26% | 22% | 18% | 18% | 9% | 7% |
+| *Mage: Burst* | 26% | 36% | 10% | 4% | 12% | 12% |
+| *Mage: Battlemage* | 24% | 34% | 12% | 10% | 10% | 10% |
+| *Mage: Artillery* | 22% | 40% | 12% | 2% | 10% | 14% |
+| *Marksman* | 26% | 38% | 14% | 2% | 4% | 16% |
+| *Slayer: Assassin* | 36% | 32% | 11% | 4% | 7% | 10% |
+| *Slayer: Skirmisher* | 28% | 28% | 22% | 10% | 4% | 8% |
+| *Tank: Vanguard* | 18% | 8% | 14% | 34% | 18% | 8% |
+| *Tank: Warden* | 16% | 6% | 10% | 28% | 26% | 14% |
+| *Specialist (Kit-Matched)* | 22% | 22% | 16% | 12% | 14% | 14% |
 
 * **Why Blending Matters**: An Enchanter Support (`Soraka`/`Lulu`) who goes `1/1/24` with 14k healing and 2.5 vision/min, or a Splitpusher Top (`Yorick`/`Tryndamere`) who takes 5 turrets and 14k structural damage, can earn an `S`/`S+` rating and **Match MVP** on equal footing with a high-kill Marksman or Assassin—while off-meta flex picks (e.g., `Taliyah` Jungle or `Thresh` Top) are automatically evaluated on both their map position and their champion's kit.
 * **Excess-Death Liability & Outcome Adjustment**: Exceeding `2.0` deaths per 10 minutes applies a scaling liability penalty (stricter for fragile carry archetypes), and match outcome adds `+2.5` for a Win or `-1.5` for a Loss.

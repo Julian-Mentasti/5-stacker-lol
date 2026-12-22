@@ -34,9 +34,12 @@ from rating_engine import (
     ROLE_CSPM_BENCHMARK,
     ROLE_PILLAR_WEIGHTS,
     ROLE_VSPM_BENCHMARK,
+    SUBCLASS_DISPLAY_NAMES,
+    SUBCLASS_PARENT_CLASS,
     build_player_coaching_report,
     build_squad_coaching_summary,
     get_champion_archetype,
+    normalize_archetype_key,
     rating_to_grade,
     score_player_in_match,
 )
@@ -482,7 +485,7 @@ def _compile_payload_from_manager(stats_mgr: StatsManager, is_demo: bool = False
             cs = int(pdata.get("cs", 0))
             vision = int(pdata.get("vision", 0))
             rating = float(pdata.get("rating", 65.0))
-            arch = pdata.get("archetype") or get_champion_archetype(champ, role, pdata)
+            arch = normalize_archetype_key(pdata.get("archetype") or get_champion_archetype(champ, role, pdata))
             pillars = pdata.get("pillars") or {}
 
             if role in role_distribution:
@@ -812,6 +815,8 @@ def build_dashboard_payload(stats_mgr: Optional[StatsManager] = None, filepath: 
         "rating_formulas": {
             "role_weights": ROLE_PILLAR_WEIGHTS,
             "archetype_weights": ARCHETYPE_PILLAR_WEIGHTS,
+            "subclass_hierarchy": SUBCLASS_PARENT_CLASS,
+            "subclass_display_names": SUBCLASS_DISPLAY_NAMES,
             "dpm_benchmarks": ARCHETYPE_DPM_BENCHMARK,
             "cspm_benchmarks": ROLE_CSPM_BENCHMARK,
             "vspm_benchmarks": ROLE_VSPM_BENCHMARK,

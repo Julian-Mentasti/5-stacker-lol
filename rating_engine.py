@@ -3,9 +3,9 @@ Holistic, Role- and Champion-Focused Performance & Synergy Rating Engine.
 
 Replaces raw KDA/KP heuristics with a multi-pillar evaluation model tailored to:
 1. Role Responsibilities (Top, Jungle, Mid, Bot/ADC, Support)
-2. Champion Kit Archetypes (Marksman, Control/Artillery Mage, Assassin/Diver,
-   Splitpusher/Skirmisher, Bruiser/Juggernaut, Vanguard/Warden Tank, Enchanter,
-   Engage/Catcher) + dynamic stat-signature adaptation for flex/new champions.
+2. Official League of Legends Wiki Champion Classes & Subclasses (7 Parent Classes,
+   13 Subclasses, 19 Dual-Subclass Hybrids, and functional Specialist profiles)
+   + dynamic stat-signature adaptation for future/unmapped champions.
 3. Position-Specific Pairwise Synergy (Botlane, Mid+Jungle, Top+Jungle, Support+Jungle).
 """
 
@@ -13,203 +13,277 @@ import re
 from typing import Dict, Any, List, Optional, Tuple
 
 
-# --- 1. Champion Archetype Taxonomy ---
-# Normalized lowercase alphanumeric champion names mapped to primary kit archetype.
+# --- 1. Official LoL Wiki Champion Class & Subclass Taxonomy ---
+# Source: https://wiki.leagueoflegends.com/en-us/Champion_classes (Module:ChampionData/data)
+# Normalized lowercase alphanumeric Riot apiname -> tuple of (primary_subclass[, secondary_subclass]).
+CHAMPION_CLASS_MAP: Dict[str, Tuple[str, ...]] = {
+    # Controller: Enchanters
+    "janna": ("enchanter",),
+    "lulu": ("enchanter",),
+    "milio": ("enchanter",),
+    "nami": ("enchanter",),
+    "renata": ("enchanter",),
+    "soraka": ("enchanter",),
+    "taric": ("enchanter", "warden"),
+    "yuumi": ("enchanter",),
+
+    # Controller: Catchers
+    "bard": ("catcher",),
+    "blitzcrank": ("catcher",),
+    "ivern": ("catcher",),
+    "morgana": ("catcher",),
+    "rakan": ("catcher",),
+    "thresh": ("catcher",),
+
+    # Fighter: Juggernauts
+    "aatrox": ("juggernaut",),
+    "darius": ("juggernaut",),
+    "drmundo": ("juggernaut",),
+    "garen": ("juggernaut",),
+    "illaoi": ("juggernaut",),
+    "mordekaiser": ("juggernaut",),
+    "nasus": ("juggernaut",),
+    "sett": ("juggernaut",),
+    "trundle": ("juggernaut",),
+    "udyr": ("juggernaut",),
+    "urgot": ("juggernaut",),
+    "volibear": ("juggernaut",),
+    "yorick": ("juggernaut",),
+
+    # Fighter: Divers
+    "ambessa": ("diver", "skirmisher"),
+    "briar": ("diver",),
+    "camille": ("diver",),
+    "elise": ("diver",),
+    "hecarim": ("diver",),
+    "irelia": ("diver",),
+    "jarvaniv": ("diver",),
+    "leesin": ("diver",),
+    "monkeyking": ("diver",),
+    "wukong": ("diver",),
+    "olaf": ("diver",),
+    "pantheon": ("diver",),
+    "reksai": ("diver",),
+    "renekton": ("diver",),
+    "shyvana": ("diver",),
+    "vi": ("diver",),
+    "warwick": ("diver",),
+    "xinzhao": ("diver",),
+
+    # Mage: Burst
+    "ahri": ("burst",),
+    "annie": ("burst",),
+    "aurora": ("burst", "assassin"),
+    "brand": ("burst",),
+    "karma": ("burst", "enchanter"),
+    "leblanc": ("burst", "assassin"),
+    "lissandra": ("burst",),
+    "lux": ("burst", "artillery"),
+    "neeko": ("burst", "catcher"),
+    "orianna": ("burst",),
+    "seraphine": ("burst", "enchanter"),
+    "sylas": ("burst", "skirmisher"),
+    "syndra": ("burst",),
+    "twistedfate": ("burst",),
+    "veigar": ("burst",),
+    "vex": ("burst",),
+    "zoe": ("burst",),
+
+    # Mage: Battlemages
+    "anivia": ("battlemage",),
+    "aurelionsol": ("battlemage",),
+    "cassiopeia": ("battlemage",),
+    "karthus": ("battlemage",),
+    "malzahar": ("battlemage",),
+    "rumble": ("battlemage",),
+    "ryze": ("battlemage",),
+    "swain": ("battlemage",),
+    "taliyah": ("battlemage",),
+    "viktor": ("battlemage",),
+    "vladimir": ("battlemage",),
+
+    # Mage: Artillery
+    "hwei": ("artillery",),
+    "jayce": ("artillery",),
+    "mel": ("artillery",),
+    "velkoz": ("artillery",),
+    "xerath": ("artillery",),
+    "ziggs": ("artillery",),
+
+    # Marksman
+    "akshan": ("marksman", "assassin"),
+    "aphelios": ("marksman",),
+    "ashe": ("marksman",),
+    "caitlyn": ("marksman",),
+    "corki": ("marksman",),
+    "draven": ("marksman",),
+    "ezreal": ("marksman",),
+    "jhin": ("marksman", "catcher"),
+    "jinx": ("marksman",),
+    "kaisa": ("marksman",),
+    "kalista": ("marksman",),
+    "kindred": ("marksman",),
+    "kogmaw": ("marksman",),
+    "lucian": ("marksman",),
+    "missfortune": ("marksman",),
+    "samira": ("marksman",),
+    "senna": ("marksman", "enchanter"),
+    "sivir": ("marksman",),
+    "smolder": ("marksman",),
+    "tristana": ("marksman",),
+    "twitch": ("marksman",),
+    "varus": ("marksman", "artillery"),
+    "vayne": ("marksman",),
+    "xayah": ("marksman",),
+    "yunara": ("marksman",),
+    "zeri": ("marksman",),
+
+    # Slayer: Assassins
+    "akali": ("assassin",),
+    "diana": ("assassin", "diver"),
+    "ekko": ("assassin",),
+    "evelynn": ("assassin",),
+    "fizz": ("assassin",),
+    "kassadin": ("assassin",),
+    "katarina": ("assassin",),
+    "khazix": ("assassin",),
+    "locke": ("assassin",),
+    "naafiri": ("assassin",),
+    "nocturne": ("assassin",),
+    "pyke": ("assassin", "catcher"),
+    "qiyana": ("assassin",),
+    "rengar": ("assassin", "diver"),
+    "shaco": ("assassin",),
+    "talon": ("assassin",),
+    "yone": ("assassin", "skirmisher"),
+    "zed": ("assassin",),
+
+    # Slayer: Skirmishers
+    "belveth": ("skirmisher",),
+    "fiora": ("skirmisher",),
+    "gwen": ("skirmisher",),
+    "jax": ("skirmisher",),
+    "kayn": ("skirmisher",),
+    "kled": ("skirmisher",),
+    "lillia": ("skirmisher",),
+    "masteryi": ("skirmisher",),
+    "nilah": ("skirmisher",),
+    "riven": ("skirmisher",),
+    "tryndamere": ("skirmisher",),
+    "viego": ("skirmisher",),
+    "yasuo": ("skirmisher",),
+    "zaahen": ("skirmisher",),
+
+    # Tank: Vanguards
+    "alistar": ("vanguard",),
+    "amumu": ("vanguard",),
+    "gragas": ("vanguard",),
+    "leona": ("vanguard",),
+    "malphite": ("vanguard",),
+    "maokai": ("vanguard",),
+    "nautilus": ("vanguard",),
+    "nunu": ("vanguard",),
+    "ornn": ("vanguard",),
+    "rammus": ("vanguard",),
+    "rell": ("vanguard",),
+    "sejuani": ("vanguard",),
+    "sion": ("vanguard",),
+    "skarner": ("vanguard", "juggernaut"),
+    "zac": ("vanguard",),
+
+    # Tank: Wardens
+    "braum": ("warden",),
+    "galio": ("warden",),
+    "ksante": ("warden", "skirmisher"),
+    "poppy": ("warden",),
+    "shen": ("warden",),
+    "tahmkench": ("warden",),
+
+    # Specialist (14 unique/unconventional kits — scored via SPECIALIST_SCORING_PROFILES)
+    "azir": ("specialist",),
+    "chogath": ("specialist",),
+    "fiddlesticks": ("specialist",),
+    "gangplank": ("specialist",),
+    "gnar": ("specialist",),
+    "graves": ("specialist",),
+    "heimerdinger": ("specialist",),
+    "kayle": ("specialist",),
+    "kennen": ("specialist",),
+    "nidalee": ("specialist",),
+    "quinn": ("specialist",),
+    "singed": ("specialist",),
+    "teemo": ("specialist",),
+    "zilean": ("specialist",),
+}
+
+# Functional scoring profiles for the 14 official LoL Wiki Specialist champions
+# (keeps `archetype == "specialist"` as their official Wiki label while scoring each
+# champion against weights that accurately reflect its actual in-game kit).
+SPECIALIST_SCORING_PROFILES: Dict[str, Tuple[str, ...]] = {
+    "azir": ("battlemage", "marksman"),
+    "chogath": ("vanguard",),
+    "fiddlesticks": ("burst", "catcher"),
+    "gangplank": ("skirmisher", "artillery"),
+    "gnar": ("diver", "vanguard"),
+    "graves": ("marksman", "skirmisher"),
+    "heimerdinger": ("battlemage",),
+    "kayle": ("marksman", "enchanter"),
+    "kennen": ("burst",),
+    "nidalee": ("assassin",),
+    "quinn": ("marksman", "assassin"),
+    "singed": ("vanguard", "battlemage"),
+    "teemo": ("marksman", "battlemage"),
+    "zilean": ("enchanter", "burst"),
+}
+
+# Backwards-compatible primary subclass lookup (champion -> primary subclass key)
 CHAMPION_ARCHETYPE_MAP: Dict[str, str] = {
-    # Marksmen / Hypercarries
-    "aphelios": "marksman",
-    "ashe": "marksman",
-    "caitlyn": "marksman",
-    "Corki": "marksman",
-    "corki": "marksman",
-    "draven": "marksman",
-    "ezreal": "marksman",
-    "jhin": "marksman",
-    "jinx": "marksman",
-    "kaisa": "marksman",
-    "kalista": "marksman",
-    "kindred": "marksman",
-    "kogmaw": "marksman",
-    "lucian": "marksman",
-    "missfortune": "marksman",
-    "nilah": "marksman",
-    "samira": "marksman",
-    "senna": "marksman",
-    "sivir": "marksman",
-    "smolder": "marksman",
-    "tristana": "marksman",
-    "twitch": "marksman",
-    "varus": "marksman",
-    "vayne": "marksman",
-    "xayah": "marksman",
-    "yunara": "marksman",
-    "zeri": "marksman",
+    champ: classes[0] for champ, classes in CHAMPION_CLASS_MAP.items()
+}
 
-    # Control / Artillery / Burst Mages
-    "anivia": "mage",
-    "annie": "mage",
-    "aurelionsol": "mage",
-    "azir": "mage",
-    "brand": "mage",
-    "cassiopeia": "mage",
-    "fiddlesticks": "mage",
-    "heimerdinger": "mage",
-    "hwei": "mage",
-    "karthus": "mage",
-    "lissandra": "mage",
-    "lux": "mage",
-    "malzahar": "mage",
-    "mel": "mage",
-    "morgana": "mage",
-    "neeko": "mage",
-    "orianna": "mage",
-    "ryze": "mage",
-    "swain": "mage",
-    "syndra": "mage",
-    "taliyah": "mage",
-    "twistedfate": "mage",
-    "veigar": "mage",
-    "velkoz": "mage",
-    "vex": "mage",
-    "viktor": "mage",
-    "vladimir": "mage",
-    "xerath": "mage",
-    "ziggs": "mage",
-    "zoe": "mage",
-    "zyra": "mage",
+SUBCLASS_PARENT_CLASS: Dict[str, str] = {
+    "enchanter": "Controller",
+    "catcher": "Controller",
+    "juggernaut": "Fighter",
+    "diver": "Fighter",
+    "burst": "Mage",
+    "battlemage": "Mage",
+    "artillery": "Mage",
+    "marksman": "Marksman",
+    "assassin": "Slayer",
+    "skirmisher": "Slayer",
+    "vanguard": "Tank",
+    "warden": "Tank",
+    "specialist": "Specialist",
+}
 
-    # Assassins / Burst Divers / Skirmish Divers
-    "ahri": "assassin",
-    "akali": "assassin",
-    "akshan": "assassin",
-    "aurora": "assassin",
-    "diana": "assassin",
-    "ekko": "assassin",
-    "elise": "assassin",
-    "evelynn": "assassin",
-    "fizz": "assassin",
-    "kassadin": "assassin",
-    "katarina": "assassin",
-    "KAYN": "assassin",
-    "kayn": "assassin",
-    "khazix": "assassin",
-    "leblanc": "assassin",
-    "locke": "assassin",
-    "masteryi": "assassin",
-    "naafiri": "assassin",
-    "nidalee": "assassin",
-    "nocturne": "assassin",
-    "pantheon": "assassin",
-    "pyke": "assassin",
-    "qiyana": "assassin",
-    "rengar": "assassin",
-    "shaco": "assassin",
-    "sylas": "assassin",
-    "talon": "assassin",
-    "viego": "assassin",
-    "yasuo": "assassin",
-    "yone": "assassin",
-    "zed": "assassin",
+SUBCLASS_DISPLAY_NAMES: Dict[str, str] = {
+    "enchanter": "Enchanter",
+    "catcher": "Catcher",
+    "juggernaut": "Juggernaut",
+    "diver": "Diver",
+    "burst": "Burst Mage",
+    "battlemage": "Battlemage",
+    "artillery": "Artillery Mage",
+    "marksman": "Marksman",
+    "assassin": "Assassin",
+    "skirmisher": "Skirmisher",
+    "vanguard": "Vanguard",
+    "warden": "Warden",
+    "specialist": "Specialist",
+}
 
-    # Splitpushers / Duelists
-    "camille": "splitpusher",
-    "fiora": "splitpusher",
-    "gangplank": "splitpusher",
-    "gwen": "splitpusher",
-    "illaoi": "splitpusher",
-    "irelia": "splitpusher",
-    "jax": "splitpusher",
-    "kayle": "splitpusher",
-    "nasus": "splitpusher",
-    "quinn": "splitpusher",
-    "riven": "splitpusher",
-    "teemo": "splitpusher",
-    "trundle": "splitpusher",
-    "tryndamere": "splitpusher",
-    "yorick": "splitpusher",
-
-    # Bruisers / Juggernauts / Divers
-    "aatrox": "bruiser",
-    "ambessa": "bruiser",
-    "belveth": "bruiser",
-    "briar": "bruiser",
-    "darius": "bruiser",
-    "drmundo": "bruiser",
-    "garen": "bruiser",
-    "gnar": "bruiser",
-    "gragas": "bruiser",
-    "hecarim": "bruiser",
-    "jarvaniv": "bruiser",
-    "jayce": "bruiser",
-    "kled": "bruiser",
-    "leesin": "bruiser",
-    "lillia": "bruiser",
-    "monkeyking": "bruiser",
-    "wukong": "bruiser",
-    "mordekaiser": "bruiser",
-    "olaf": "bruiser",
-    "reksai": "bruiser",
-    "renekton": "bruiser",
-    "rumble": "bruiser",
-    "sett": "bruiser",
-    "shyvana": "bruiser",
-    "singed": "bruiser",
-    "udyr": "bruiser",
-    "urgot": "bruiser",
-    "vi": "bruiser",
-    "volibear": "bruiser",
-    "warwick": "bruiser",
-    "xinzhao": "bruiser",
-
-    # Vanguards / Warden Tanks
-    "amumu": "tank",
-    "chogath": "tank",
-    "galio": "tank",
-    "ksante": "tank",
-    "malphite": "tank",
-    "maokai": "tank",
-    "nunu": "tank",
-    "ornn": "tank",
-    "poppy": "tank",
-    "rammus": "tank",
-    "sejuani": "tank",
-    "shen": "tank",
-    "sion": "tank",
-    "skarner": "tank",
-    "tahmkench": "tank",
-    "zac": "tank",
-
-    # Enchanters
-    "ivern": "enchanter",
-    "janna": "enchanter",
-    "karma": "enchanter",
-    "lulu": "enchanter",
-    "milio": "enchanter",
-    "nami": "enchanter",
-    "renata": "enchanter",
-    "seraphine": "enchanter",
-    "sona": "enchanter",
-    "soraka": "enchanter",
-    "taric": "enchanter",
-    "yuumi": "enchanter",
-    "zilean": "enchanter",
-
-    # Engage / Catchers
-    "alistar": "catcher",
-    "bard": "catcher",
-    "blitzcrank": "catcher",
-    "braum": "catcher",
-    "leona": "catcher",
-    "nautilus": "catcher",
-    "rakan": "catcher",
-    "rell": "catcher",
-    "thresh": "catcher",
+LEGACY_ARCHETYPE_ALIASES: Dict[str, str] = {
+    "bruiser": "diver",
+    "tank": "vanguard",
+    "mage": "burst",
+    "splitpusher": "skirmisher",
 }
 
 ROLE_DEFAULT_ARCHETYPE: Dict[str, str] = {
-    "Top": "bruiser",
-    "Jungle": "bruiser",
-    "Mid": "mage",
+    "Top": "juggernaut",
+    "Jungle": "diver",
+    "Mid": "burst",
     "Bot": "marksman",
     "Support": "catcher",
 }
@@ -259,6 +333,62 @@ ROLE_PILLAR_WEIGHTS: Dict[str, Dict[str, float]] = {
 }
 
 ARCHETYPE_PILLAR_WEIGHTS: Dict[str, Dict[str, float]] = {
+    "enchanter": {
+        "combat": 0.18,
+        "damage": 0.04,
+        "objective": 0.06,
+        "frontline": 0.06,
+        "utility": 0.40,
+        "macro_vision": 0.26,
+    },
+    "catcher": {
+        "combat": 0.20,
+        "damage": 0.08,
+        "objective": 0.08,
+        "frontline": 0.12,
+        "utility": 0.30,
+        "macro_vision": 0.22,
+    },
+    "juggernaut": {
+        "combat": 0.22,
+        "damage": 0.22,
+        "objective": 0.24,
+        "frontline": 0.20,
+        "utility": 0.05,
+        "macro_vision": 0.07,
+    },
+    "diver": {
+        "combat": 0.26,
+        "damage": 0.22,
+        "objective": 0.18,
+        "frontline": 0.18,
+        "utility": 0.09,
+        "macro_vision": 0.07,
+    },
+    "burst": {
+        "combat": 0.26,
+        "damage": 0.36,
+        "objective": 0.10,
+        "frontline": 0.04,
+        "utility": 0.12,
+        "macro_vision": 0.12,
+    },
+    "battlemage": {
+        "combat": 0.24,
+        "damage": 0.34,
+        "objective": 0.12,
+        "frontline": 0.10,
+        "utility": 0.10,
+        "macro_vision": 0.10,
+    },
+    "artillery": {
+        "combat": 0.22,
+        "damage": 0.40,
+        "objective": 0.12,
+        "frontline": 0.02,
+        "utility": 0.10,
+        "macro_vision": 0.14,
+    },
     "marksman": {
         "combat": 0.26,
         "damage": 0.38,
@@ -267,73 +397,62 @@ ARCHETYPE_PILLAR_WEIGHTS: Dict[str, Dict[str, float]] = {
         "utility": 0.04,
         "macro_vision": 0.16,
     },
-    "mage": {
-        "combat": 0.24,
-        "damage": 0.36,
-        "objective": 0.10,
-        "frontline": 0.04,
-        "utility": 0.14,
-        "macro_vision": 0.12,
-    },
     "assassin": {
-        "combat": 0.35,
+        "combat": 0.36,
         "damage": 0.32,
         "objective": 0.11,
-        "frontline": 0.05,
+        "frontline": 0.04,
         "utility": 0.07,
         "macro_vision": 0.10,
     },
-    "splitpusher": {
-        "combat": 0.20,
-        "damage": 0.20,
-        "objective": 0.30,
-        "frontline": 0.12,
+    "skirmisher": {
+        "combat": 0.28,
+        "damage": 0.28,
+        "objective": 0.22,
+        "frontline": 0.10,
         "utility": 0.04,
-        "macro_vision": 0.14,
+        "macro_vision": 0.08,
     },
-    "bruiser": {
-        "combat": 0.25,
-        "damage": 0.23,
-        "objective": 0.18,
-        "frontline": 0.20,
-        "utility": 0.07,
-        "macro_vision": 0.07,
-    },
-    "tank": {
+    "vanguard": {
         "combat": 0.18,
-        "damage": 0.10,
+        "damage": 0.08,
         "objective": 0.14,
-        "frontline": 0.32,
+        "frontline": 0.34,
         "utility": 0.18,
         "macro_vision": 0.08,
     },
-    "enchanter": {
-        "combat": 0.20,
-        "damage": 0.04,
-        "objective": 0.06,
-        "frontline": 0.06,
-        "utility": 0.38,
-        "macro_vision": 0.26,
-    },
-    "catcher": {
-        "combat": 0.20,
+    "warden": {
+        "combat": 0.16,
         "damage": 0.06,
-        "objective": 0.08,
-        "frontline": 0.16,
-        "utility": 0.28,
-        "macro_vision": 0.22,
+        "objective": 0.10,
+        "frontline": 0.28,
+        "utility": 0.26,
+        "macro_vision": 0.14,
+    },
+    "specialist": {
+        "combat": 0.22,
+        "damage": 0.22,
+        "objective": 0.16,
+        "frontline": 0.12,
+        "utility": 0.14,
+        "macro_vision": 0.14,
     },
 }
 
-# Expected Damage Per Minute (DPM) benchmark by archetype
+# Expected Damage Per Minute (DPM) benchmark by official subclass
 ARCHETYPE_DPM_BENCHMARK: Dict[str, float] = {
+    "artillery": 800.0,
     "marksman": 780.0,
-    "mage": 760.0,
+    "battlemage": 780.0,
+    "burst": 740.0,
     "assassin": 680.0,
-    "splitpusher": 650.0,
-    "bruiser": 620.0,
-    "tank": 440.0,
-    "catcher": 300.0,
+    "skirmisher": 680.0,
+    "juggernaut": 620.0,
+    "diver": 600.0,
+    "specialist": 600.0,
+    "vanguard": 420.0,
+    "warden": 320.0,
+    "catcher": 320.0,
     "enchanter": 240.0,
 }
 
@@ -363,15 +482,27 @@ def normalize_champion_key(champion_name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", champion_name.lower())
 
 
-def get_champion_archetype(champion_name: str, role: str = "Flex", pdata: Optional[dict] = None) -> str:
+def normalize_archetype_key(archetype: str) -> str:
+    """Normalizes legacy or raw archetype strings to official LoL Wiki subclass keys."""
+    if not archetype:
+        return "diver"
+    key = archetype.strip().lower()
+    return LEGACY_ARCHETYPE_ALIASES.get(key, key)
+
+
+def get_champion_subclasses(
+    champion_name: str,
+    role: str = "Flex",
+    pdata: Optional[dict] = None,
+) -> Tuple[str, ...]:
     """
-    Resolves a champion's kit archetype, with dynamic stat-signature fallback
-    for unknown/future champions or off-meta builds.
+    Resolves a champion's official LoL Wiki subclass tuple (1 or 2 subclasses),
+    with dynamic stat-signature fallback for unknown/future champions.
     """
     norm = normalize_champion_key(champion_name)
-    archetype = CHAMPION_ARCHETYPE_MAP.get(norm)
-    if archetype:
-        return archetype
+    classes = CHAMPION_CLASS_MAP.get(norm)
+    if classes:
+        return classes
 
     # Dynamic inference from match stats if champion isn't in static registry
     if pdata:
@@ -380,15 +511,86 @@ def get_champion_archetype(champion_name: str, role: str = "Flex", pdata: Option
         turret_dmg = pdata.get("turret_damage", 0)
         cc_score = pdata.get("cc_score", 0)
         if role == "Support" and heal_shield >= 4000:
-            return "enchanter"
+            return ("enchanter",)
+        if role == "Support" and mitigated >= 20000 and cc_score >= 20:
+            return ("warden",)
         if role == "Support" and cc_score >= 25:
-            return "catcher"
+            return ("catcher",)
         if turret_dmg >= 8000:
-            return "splitpusher"
+            return ("skirmisher",)
         if mitigated >= 25000 and pdata.get("damage", 0) < 20000:
-            return "tank"
+            return ("vanguard",)
 
-    return ROLE_DEFAULT_ARCHETYPE.get(role, "bruiser")
+    return (ROLE_DEFAULT_ARCHETYPE.get(role, "diver"),)
+
+
+def get_champion_archetype(champion_name: str, role: str = "Flex", pdata: Optional[dict] = None) -> str:
+    """Returns a champion's primary official LoL Wiki subclass key."""
+    return get_champion_subclasses(champion_name, role, pdata)[0]
+
+
+def get_scoring_subclasses(
+    champion_name: str,
+    role: str = "Flex",
+    pdata: Optional[dict] = None,
+) -> Tuple[str, ...]:
+    """
+    Returns the functional subclass profile(s) used to weight pillars & benchmarks.
+    For the 14 official Specialist champions, resolves SPECIALIST_SCORING_PROFILES;
+    for all other champions, returns their official Wiki subclass tuple.
+    """
+    norm = normalize_champion_key(champion_name)
+    subclasses = get_champion_subclasses(champion_name, role, pdata)
+    if subclasses[0] == "specialist" and norm in SPECIALIST_SCORING_PROFILES:
+        return SPECIALIST_SCORING_PROFILES[norm]
+    return subclasses
+
+
+def format_archetype_label(
+    primary: str,
+    secondary: Optional[str] = None,
+    scoring_subclasses: Optional[Tuple[str, ...]] = None,
+) -> str:
+    """Formats a human-readable subclass label (e.g. 'Warden', 'Enchanter/Warden', 'Specialist (Vanguard)')."""
+    p_key = normalize_archetype_key(primary)
+    p_name = SUBCLASS_DISPLAY_NAMES.get(p_key, p_key.capitalize())
+    if p_key == "specialist" and scoring_subclasses:
+        profile_names = "/".join(
+            SUBCLASS_DISPLAY_NAMES.get(s, s.capitalize()) for s in scoring_subclasses
+        )
+        return f"Specialist ({profile_names})"
+    if secondary:
+        s_key = normalize_archetype_key(secondary)
+        s_name = SUBCLASS_DISPLAY_NAMES.get(s_key, s_key.capitalize())
+        return f"{p_name}/{s_name}"
+    return p_name
+
+
+def _blend_subclass_weights(subclasses: Tuple[str, ...]) -> Dict[str, float]:
+    """
+    Blends pillar weights for 1 or 2 subclasses (60% primary + 40% secondary for hybrids).
+    """
+    p_key = normalize_archetype_key(subclasses[0]) if subclasses else "diver"
+    w1 = ARCHETYPE_PILLAR_WEIGHTS.get(p_key, ARCHETYPE_PILLAR_WEIGHTS["diver"])
+    if len(subclasses) < 2:
+        return dict(w1)
+    s_key = normalize_archetype_key(subclasses[1])
+    w2 = ARCHETYPE_PILLAR_WEIGHTS.get(s_key, w1)
+    return {
+        pillar: (w1.get(pillar, 0.15) * 0.60) + (w2.get(pillar, 0.15) * 0.40)
+        for pillar in ("combat", "damage", "objective", "frontline", "utility", "macro_vision")
+    }
+
+
+def _blend_dpm_benchmark(subclasses: Tuple[str, ...]) -> float:
+    """Computes expected DPM benchmark (60% primary + 40% secondary for hybrids)."""
+    p_key = normalize_archetype_key(subclasses[0]) if subclasses else "diver"
+    d1 = ARCHETYPE_DPM_BENCHMARK.get(p_key, 600.0)
+    if len(subclasses) < 2:
+        return d1
+    s_key = normalize_archetype_key(subclasses[1])
+    d2 = ARCHETYPE_DPM_BENCHMARK.get(s_key, d1)
+    return round((d1 * 0.60) + (d2 * 0.40), 1)
 
 
 def _clamp(val: float, low: float = 0.0, high: float = 100.0) -> float:
@@ -440,7 +642,13 @@ def score_player_in_match(
     is_win = (ctx.get("result") == "WIN")
 
     champion = pdata.get("champion", "Unknown")
-    archetype = get_champion_archetype(champion, role, pdata)
+    subclasses = get_champion_subclasses(champion, role, pdata)
+    archetype = subclasses[0]
+    secondary_archetype = subclasses[1] if len(subclasses) > 1 else None
+    scoring_subclasses = get_scoring_subclasses(champion, role, pdata)
+    scoring_primary = scoring_subclasses[0]
+    parent_class = SUBCLASS_PARENT_CLASS.get(archetype, "Fighter")
+    archetype_label = format_archetype_label(archetype, secondary_archetype, scoring_subclasses)
 
     kills = int(pdata.get("kills", 0))
     deaths = int(pdata.get("deaths", 0))
@@ -474,7 +682,14 @@ def score_player_in_match(
 
     # Carry kill-conversion bonus (carries getting high kill share)
     kill_share = kills / max(1, team_kills)
-    carry_kill_bonus = min(8.0, kill_share * 20.0) if archetype in ("marksman", "assassin", "mage", "splitpusher", "bruiser") else 0.0
+    carry_kill_bonus = (
+        min(8.0, kill_share * 20.0)
+        if scoring_primary in (
+            "marksman", "assassin", "skirmisher", "burst", "battlemage",
+            "artillery", "juggernaut", "diver", "specialist",
+        )
+        else 0.0
+    )
 
     combat_score = _clamp(
         (kda_sub * 0.44) + (kp_sub * 0.34) + (survival_sub * 0.22) + playmaking_bonus + carry_kill_bonus
@@ -484,11 +699,18 @@ def score_player_in_match(
     has_damage = damage > 0 or team_damage > 0
     if has_damage:
         dpm = damage / duration_min
-        dpm_target = ARCHETYPE_DPM_BENCHMARK.get(archetype, 600.0)
+        dpm_target = _blend_dpm_benchmark(scoring_subclasses)
         dpm_sub = _ratio_score(dpm, target=dpm_target, max_mult=1.7)
 
         dmg_share = float(pdata.get("team_damage_pct") or (damage / max(1, team_damage)))
-        share_target = 0.24 if archetype in ("marksman", "mage", "assassin") else (0.18 if archetype in ("bruiser", "splitpusher") else 0.10)
+        if scoring_primary in ("marksman", "burst", "battlemage", "artillery", "assassin"):
+            share_target = 0.24
+        elif scoring_primary == "skirmisher":
+            share_target = 0.20
+        elif scoring_primary in ("juggernaut", "diver", "specialist"):
+            share_target = 0.18
+        else:
+            share_target = 0.10
         share_sub = _ratio_score(dmg_share, target=share_target, max_mult=1.6)
         damage_score = _clamp(dpm_sub * 0.60 + share_sub * 0.40)
     else:
@@ -507,9 +729,10 @@ def score_player_in_match(
 
     has_objectives = any(x > 0 for x in (turret_dmg, obj_dmg, turret_takedowns, dragons, barons, heralds, grubs, steals))
     if has_objectives:
+        is_structural_focus = scoring_primary in ("juggernaut", "skirmisher")
         struct_pts = _ratio_score(
             turret_dmg + (turret_takedowns * 1500) + (turret_plates * 600),
-            target=6500.0 if archetype == "splitpusher" else 3800.0,
+            target=5500.0 if is_structural_focus else 3800.0,
             max_mult=2.0,
         )
         monster_pts = _ratio_score(
@@ -519,7 +742,7 @@ def score_player_in_match(
         )
         if role == "Jungle":
             objective_score = _clamp(monster_pts * 0.72 + struct_pts * 0.28)
-        elif archetype == "splitpusher" or role == "Top":
+        elif is_structural_focus or role == "Top":
             objective_score = _clamp(struct_pts * 0.72 + monster_pts * 0.28)
         else:
             objective_score = _clamp(struct_pts * 0.55 + monster_pts * 0.45)
@@ -534,7 +757,7 @@ def score_player_in_match(
     has_frontline = (dmg_taken > 0 or dmg_mitigated > 0)
     if has_frontline:
         mit_per_min = dmg_mitigated / duration_min
-        mit_target = 900.0 if archetype in ("tank", "bruiser", "catcher") else 450.0
+        mit_target = 900.0 if scoring_primary in ("vanguard", "warden", "juggernaut", "diver") else 450.0
         mit_sub = _ratio_score(mit_per_min, target=mit_target, max_mult=2.0)
         taken_sub = _ratio_score(taken_pct, target=0.24 if role in ("Top", "Jungle") else 0.16, max_mult=1.6)
         tank_efficiency = _ratio_score((dmg_taken + dmg_mitigated) / max(1, deaths), target=9500.0, max_mult=2.0)
@@ -551,12 +774,22 @@ def score_player_in_match(
 
     has_utility = any(x > 0 for x in (cc_score, heal_shield, ally_saves, immob_kills, pick_kills))
     if has_utility:
-        cc_sub = _ratio_score(cc_score / duration_min, target=1.1 if archetype in ("catcher", "tank") else 0.65, max_mult=2.0)
-        hs_sub = _ratio_score(heal_shield / duration_min, target=320.0 if archetype == "enchanter" else 90.0, max_mult=2.0)
+        cc_sub = _ratio_score(
+            cc_score / duration_min,
+            target=1.1 if scoring_primary in ("catcher", "vanguard", "warden") else 0.65,
+            max_mult=2.0,
+        )
+        hs_sub = _ratio_score(
+            heal_shield / duration_min,
+            target=320.0 if scoring_primary == "enchanter" else (160.0 if scoring_primary == "warden" else 90.0),
+            max_mult=2.0,
+        )
         setup_sub = _ratio_score(immob_kills * 1.5 + pick_kills * 1.5 + ally_saves * 3.0 + assists * 0.5, target=14.0, max_mult=1.8)
-        if archetype == "enchanter":
+        if scoring_primary == "enchanter":
             utility_score = _clamp(hs_sub * 0.50 + setup_sub * 0.35 + cc_sub * 0.15)
-        elif archetype in ("catcher", "tank"):
+        elif scoring_primary == "warden":
+            utility_score = _clamp(setup_sub * 0.40 + cc_sub * 0.35 + hs_sub * 0.25)
+        elif scoring_primary in ("catcher", "vanguard"):
             utility_score = _clamp(cc_sub * 0.45 + setup_sub * 0.40 + hs_sub * 0.15)
         else:
             utility_score = _clamp(setup_sub * 0.50 + cc_sub * 0.35 + hs_sub * 0.15)
@@ -589,9 +822,9 @@ def score_player_in_match(
     else:
         macro_vision_score = -1.0
 
-    # --- Combine Pillars via 55% Role + 45% Champion Archetype Weights ---
+    # --- Combine Pillars via 55% Role + 45% Champion Subclass Weights (60/40 for Hybrids) ---
     role_w = ROLE_PILLAR_WEIGHTS.get(role, ROLE_PILLAR_WEIGHTS["Mid"])
-    arch_w = ARCHETYPE_PILLAR_WEIGHTS.get(archetype, ARCHETYPE_PILLAR_WEIGHTS["bruiser"])
+    arch_w = _blend_subclass_weights(scoring_subclasses)
 
     raw_pillars = {
         "combat": combat_score,
@@ -639,7 +872,12 @@ def score_player_in_match(
     death_penalty = 0.0
     if deaths_per_10m > 2.0:
         excess_rate = deaths_per_10m - 2.0
-        mult = 6.5 if archetype in ("marksman", "mage", "assassin") else 4.5
+        if scoring_primary in ("marksman", "burst", "artillery", "assassin"):
+            mult = 6.5
+        elif scoring_primary in ("battlemage", "skirmisher", "specialist"):
+            mult = 5.0
+        else:
+            mult = 4.5
         death_penalty = min(14.0, excess_rate * mult)
 
     outcome_adj = 2.5 if is_win else -1.5
@@ -649,12 +887,12 @@ def score_player_in_match(
     archetype_score = round(_clamp(arch_base - death_penalty + outcome_adj, 15.0, 99.5), 1)
 
     # Determine standout badge
-    highlight = _determine_player_highlight(role, archetype, pdata, active_pillars, kda, kp)
+    highlight = _determine_player_highlight(role, scoring_primary, pdata, active_pillars, kda, kp)
 
     # Compute deterministic per-match coaching diagnostics
     coaching = _build_match_coaching_diagnostics(
         role=role,
-        archetype=archetype,
+        archetype=scoring_primary,
         pdata=pdata,
         duration_min=duration_min,
         team_kills=team_kills,
@@ -676,6 +914,9 @@ def score_player_in_match(
         "archetype_rating": archetype_score,
         "grade": rating_to_grade(final_score),
         "archetype": archetype,
+        "secondary_archetype": secondary_archetype,
+        "parent_class": parent_class,
+        "archetype_label": archetype_label,
         "highlight": highlight,
         "pillars": active_pillars,
         "short_tip": coaching["short_tip"],
@@ -704,14 +945,18 @@ def _determine_player_highlight(
     if (
         pillars.get("damage", 0) >= 82.0
         and kda >= 3.5
-        and archetype in ("marksman", "mage", "assassin", "bruiser", "splitpusher")
+        and archetype in (
+            "marksman", "burst", "battlemage", "artillery",
+            "assassin", "skirmisher", "juggernaut", "diver", "specialist",
+        )
     ):
         return "Hypercarry DPS"
     if kp >= 0.68:
         return "Map Omnipresence"
     if kda >= 5.0:
         return "Deathless Precision"
-    return f"{archetype.capitalize()} Specialist"
+    display = SUBCLASS_DISPLAY_NAMES.get(archetype, archetype.capitalize())
+    return f"{display} Specialist"
 
 
 def evaluate_match_lineup_and_mvp(record: dict) -> Tuple[str, float, Dict[str, Any]]:
@@ -734,6 +979,12 @@ def evaluate_match_lineup_and_mvp(record: dict) -> Tuple[str, float, Dict[str, A
         pdata["archetype_rating"] = eval_res.get("archetype_rating", eval_res["rating"])
         pdata["grade"] = eval_res["grade"]
         pdata["archetype"] = eval_res["archetype"]
+        if eval_res.get("secondary_archetype"):
+            pdata["secondary_archetype"] = eval_res["secondary_archetype"]
+        else:
+            pdata.pop("secondary_archetype", None)
+        pdata["parent_class"] = eval_res.get("parent_class", "Fighter")
+        pdata["archetype_label"] = eval_res.get("archetype_label", eval_res["archetype"].capitalize())
         pdata["highlight"] = eval_res["highlight"]
         pdata["short_tip"] = eval_res["short_tip"]
         pdata["coaching"] = eval_res["coaching"]
@@ -1055,9 +1306,12 @@ def _build_match_coaching_diagnostics(
                 "short_cue": "↑ Buy control wards (0 placed)",
             })
 
-    # 4. Damage Output (for damage-dealing archetypes)
+    # 4. Damage Output (for damage-dealing subclasses)
     damage = int(pdata.get("damage", 0))
-    if damage > 0 and archetype in ("marksman", "mage", "assassin", "bruiser", "splitpusher"):
+    if damage > 0 and archetype in (
+        "marksman", "burst", "battlemage", "artillery",
+        "assassin", "skirmisher", "juggernaut", "diver", "specialist",
+    ):
         dpm = damage / duration_min
         dpm_target = ARCHETYPE_DPM_BENCHMARK.get(archetype, 600.0)
         if dpm < dpm_target * 0.78:
@@ -1094,7 +1348,7 @@ def _build_match_coaching_diagnostics(
 
     # 6. Objective / Structural Pressure
     obj_score = active_pillars.get("objective", -1.0)
-    if obj_score >= 0 and obj_score < 52.0 and (role in ("Jungle", "Top") or archetype == "splitpusher"):
+    if obj_score >= 0 and obj_score < 52.0 and (role in ("Jungle", "Top") or archetype in ("juggernaut", "skirmisher")):
         est_gain = round(min(7.5, max(1.5, (65.0 - obj_score) * max(0.14, norm_weights.get("objective", 0.18)))), 1)
         levers.append({
             "key": "low_objectives",

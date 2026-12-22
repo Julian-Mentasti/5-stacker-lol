@@ -583,9 +583,9 @@ class TestAppImprovements(unittest.TestCase):
         self.assertIn(mvp, ["Julian", "Ryan", "Aditya", "Joao/Brazil"])
         self.assertGreaterEqual(mvp_rating, 80.0)
 
-        self.assertEqual(lineup["Top"]["archetype"], "splitpusher")
+        self.assertEqual(lineup["Top"]["archetype"], "juggernaut")
         self.assertEqual(lineup["Top"]["highlight"], "Splitpush Titan")
-        self.assertEqual(lineup["Jungle"]["archetype"], "tank")
+        self.assertEqual(lineup["Jungle"]["archetype"], "vanguard")
         self.assertEqual(lineup["Jungle"]["highlight"], "Objective Commander")
         self.assertEqual(lineup["Support"]["archetype"], "enchanter")
         self.assertEqual(lineup["Support"]["highlight"], "Peel & Enchanter Carry")
@@ -1360,6 +1360,71 @@ class TestAppImprovements(unittest.TestCase):
         self.assertIn("Joao/Brazil", breakdown_field.value)
         self.assertIn("Marksman", breakdown_field.value)
         self.assertNotIn("RandomMid#NA1", breakdown_field.value)
+
+    def test_official_lol_wiki_taxonomy_hybrids_and_specialists(self):
+        from rating_engine import (
+            ARCHETYPE_PILLAR_WEIGHTS,
+            ARCHETYPE_DPM_BENCHMARK,
+            SUBCLASS_PARENT_CLASS,
+            SUBCLASS_DISPLAY_NAMES,
+            get_champion_subclasses,
+            get_scoring_subclasses,
+            normalize_archetype_key,
+            _blend_subclass_weights,
+            score_player_in_match,
+        )
+
+        # All 13 official subclasses present and weights sum to 1.00
+        self.assertEqual(len(ARCHETYPE_PILLAR_WEIGHTS), 13)
+        self.assertEqual(set(ARCHETYPE_PILLAR_WEIGHTS.keys()), set(ARCHETYPE_DPM_BENCHMARK.keys()))
+        self.assertEqual(set(ARCHETYPE_PILLAR_WEIGHTS.keys()), set(SUBCLASS_PARENT_CLASS.keys()))
+        self.assertEqual(set(ARCHETYPE_PILLAR_WEIGHTS.keys()), set(SUBCLASS_DISPLAY_NAMES.keys()))
+        for sub, weights in ARCHETYPE_PILLAR_WEIGHTS.items():
+            self.assertAlmostEqual(sum(weights.values()), 1.0, places=4, msg=f"{sub} weights != 1.0")
+
+        # Key reassignments & previously missing champions
+        self.assertEqual(get_champion_subclasses("Braum"), ("warden",))
+        self.assertEqual(get_champion_subclasses("Leona"), ("vanguard",))
+        self.assertEqual(get_champion_subclasses("Nautilus"), ("vanguard",))
+        self.assertEqual(get_champion_subclasses("Ahri"), ("burst",))
+        self.assertEqual(get_champion_subclasses("Zaahen"), ("skirmisher",))
+        self.assertEqual(get_champion_subclasses("Kennen"), ("specialist",))
+        self.assertEqual(get_champion_subclasses("Graves"), ("specialist",))
+        self.assertEqual(get_scoring_subclasses("Cho'Gath"), ("vanguard",))
+        self.assertEqual(get_scoring_subclasses("Kennen"), ("burst",))
+        self.assertEqual(get_scoring_subclasses("Zilean"), ("enchanter", "burst"))
+
+        # Dual-subclass hybrid 60/40 blending
+        self.assertEqual(get_champion_subclasses("Taric"), ("enchanter", "warden"))
+        self.assertEqual(get_champion_subclasses("Pyke"), ("assassin", "catcher"))
+        taric_w = _blend_subclass_weights(("enchanter", "warden"))
+        expected_front = ARCHETYPE_PILLAR_WEIGHTS["enchanter"]["frontline"] * 0.60 + ARCHETYPE_PILLAR_WEIGHTS["warden"]["frontline"] * 0.40
+        self.assertAlmostEqual(taric_w["frontline"], expected_front, places=4)
+
+        # Legacy alias normalization
+        self.assertEqual(normalize_archetype_key("bruiser"), "diver")
+        self.assertEqual(normalize_archetype_key("tank"), "vanguard")
+        self.assertEqual(normalize_archetype_key("mage"), "burst")
+        self.assertEqual(normalize_archetype_key("splitpusher"), "skirmisher")
+
+        # Specialist & Hybrid labels in score_player_in_match
+        cho_res = score_player_in_match(
+            "Top",
+            {"champion": "Chogath", "kills": 8, "deaths": 3, "assists": 10, "damage": 28000, "cs": 200, "vision": 22},
+            {"result": "WIN", "duration_min": 30.0},
+        )
+        self.assertEqual(cho_res["archetype"], "specialist")
+        self.assertEqual(cho_res["parent_class"], "Specialist")
+        self.assertEqual(cho_res["archetype_label"], "Specialist (Vanguard)")
+
+        taric_res = score_player_in_match(
+            "Support",
+            {"champion": "Taric", "kills": 1, "deaths": 2, "assists": 20, "damage": 6500, "cs": 30, "vision": 60, "effective_heal_shield": 9000, "damage_mitigated": 30000},
+            {"result": "WIN", "duration_min": 30.0},
+        )
+        self.assertEqual(taric_res["archetype"], "enchanter")
+        self.assertEqual(taric_res["secondary_archetype"], "warden")
+        self.assertEqual(taric_res["archetype_label"], "Enchanter/Warden")
 
 
 if __name__ == "__main__":
