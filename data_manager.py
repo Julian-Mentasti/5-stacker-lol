@@ -206,8 +206,22 @@ class StatsManager:
     def save(self):
         if self.filepath == ":memory_demo:":
             return
-        with open(self.filepath, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, indent=2)
+        self._ensure_dir()
+        dirname = os.path.dirname(os.path.abspath(self.filepath)) or "."
+        tmp_path = os.path.join(dirname, f".{os.path.basename(self.filepath)}.{os.getpid()}.tmp")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.filepath)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
         if os.path.normpath(self.filepath) == os.path.normpath(DEFAULT_DATA_PATH):
             try:
                 from export_dashboard import generate_dashboard

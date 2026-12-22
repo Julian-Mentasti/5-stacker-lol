@@ -2376,6 +2376,8 @@ async def on_ready():
     except Exception as e:
         print(f"Warning: Could not generate static web dashboard: {e}")
 
+    await trigger_match_dashboard_sync()
+
     force_sync = (
         os.getenv("FORCE_COMMAND_SYNC", "false").lower() in ("1", "true", "yes")
         or "--sync" in sys.argv
