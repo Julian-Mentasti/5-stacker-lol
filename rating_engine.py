@@ -631,7 +631,8 @@ def score_player_in_match(
         death_penalty = min(14.0, excess_rate * mult)
 
     outcome_adj = 2.5 if is_win else -1.5
-    final_score = round(_clamp(base_score - death_penalty + outcome_adj, 15.0, 99.5), 1)
+    raw_final_score = _clamp(base_score - death_penalty + outcome_adj, 15.0, 99.5)
+    final_score = round(raw_final_score, 1)
 
     # Determine standout badge
     highlight = _determine_player_highlight(role, archetype, pdata, active_pillars, kda, kp)
@@ -656,6 +657,7 @@ def score_player_in_match(
 
     return {
         "rating": final_score,
+        "raw_rating": raw_final_score,
         "grade": rating_to_grade(final_score),
         "archetype": archetype,
         "highlight": highlight,
@@ -705,6 +707,7 @@ def evaluate_match_lineup_and_mvp(record: dict) -> Tuple[str, float, Dict[str, A
     lineup = record.get("lineup", {})
     best_mvp = record.get("mvp") or "Squad"
     best_score = -1.0
+    best_key = None
 
     for role, pdata in lineup.items():
         if not isinstance(pdata, dict):
@@ -717,9 +720,25 @@ def evaluate_match_lineup_and_mvp(record: dict) -> Tuple[str, float, Dict[str, A
         pdata["short_tip"] = eval_res["short_tip"]
         pdata["coaching"] = eval_res["coaching"]
 
-        if pdata.get("is_squad", True) and eval_res["rating"] > best_score:
-            best_score = eval_res["rating"]
-            best_mvp = pdata.get("player", best_mvp)
+        if pdata.get("is_squad", True):
+            kills = int(pdata.get("kills", 0) or 0)
+            deaths = int(pdata.get("deaths", 0) or 0)
+            assists = int(pdata.get("assists", 0) or 0)
+            kda_val = (kills + assists) / max(1, deaths)
+            kp_val = float(pdata.get("kill_participation", 0.0) or 0.0)
+            dmg_val = float(pdata.get("damage", 0) or 0)
+            tiebreak_key = (
+                eval_res["rating"],
+                eval_res.get("raw_rating", eval_res["rating"]),
+                kda_val,
+                kp_val,
+                dmg_val,
+                -deaths,
+            )
+            if best_key is None or tiebreak_key > best_key:
+                best_key = tiebreak_key
+                best_score = eval_res["rating"]
+                best_mvp = pdata.get("player", best_mvp)
 
     record["mvp"] = best_mvp
     if best_score > 0:

@@ -1252,6 +1252,42 @@ class TestAppImprovements(unittest.TestCase):
         finally:
             bot_mod.stats_mgr = orig_mgr
 
+    def test_mvp_tiebreaker_uses_performance_instead_of_lane_order(self):
+        from unittest.mock import patch
+        import rating_engine as re_mod
+
+        # 1. Tied displayed rating (97.2) breaks by higher unrounded raw_rating (Bot beats Top)
+        record = {
+            "match_id": "NA1_TIE_RAW",
+            "date": "2026-12-22 06:26",
+            "mode": "Normal Draft",
+            "result": "WIN",
+            "duration_min": 25.0,
+            "squad_players": ["TopPlayer", "BotPlayer"],
+            "lineup": {
+                "Top": {"player": "TopPlayer", "is_squad": True, "champion": "Chogath", "kills": 10, "deaths": 5, "assists": 9, "damage": 35000, "kill_participation": 0.50},
+                "Bot": {"player": "BotPlayer", "is_squad": True, "champion": "Lucian", "kills": 23, "deaths": 7, "assists": 13, "damage": 55000, "kill_participation": 0.78},
+            },
+        }
+        fake_scores = {
+            "Top": {"rating": 97.2, "raw_rating": 97.16, "grade": "S+", "archetype": "tank", "highlight": "H", "short_tip": "", "coaching": {}},
+            "Bot": {"rating": 97.2, "raw_rating": 97.24, "grade": "S+", "archetype": "marksman", "highlight": "H", "short_tip": "", "coaching": {}},
+        }
+        with patch.object(re_mod, "score_player_in_match", side_effect=lambda role, pdata, rec: dict(fake_scores[role])):
+            mvp, score, _ = re_mod.evaluate_match_lineup_and_mvp(record)
+        self.assertEqual(mvp, "BotPlayer")
+        self.assertEqual(score, 97.2)
+
+        # 2. Identical unrounded raw_rating (e.g. both capped at 99.5) breaks by KDA / KP / Damage
+        fake_capped = {
+            "Top": {"rating": 99.5, "raw_rating": 99.5, "grade": "S+", "archetype": "tank", "highlight": "H", "short_tip": "", "coaching": {}},
+            "Bot": {"rating": 99.5, "raw_rating": 99.5, "grade": "S+", "archetype": "marksman", "highlight": "H", "short_tip": "", "coaching": {}},
+        }
+        with patch.object(re_mod, "score_player_in_match", side_effect=lambda role, pdata, rec: dict(fake_capped[role])):
+            mvp2, score2, _ = re_mod.evaluate_match_lineup_and_mvp(record)
+        self.assertEqual(mvp2, "BotPlayer")
+        self.assertEqual(score2, 99.5)
+
 
 if __name__ == "__main__":
     unittest.main()
