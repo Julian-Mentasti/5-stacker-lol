@@ -112,7 +112,10 @@ class RiotAPIClient:
                             retry_after = max(1.0, min(30.0, float(raw_retry)))
                         except (TypeError, ValueError):
                             retry_after = 5.0
-                        if not retry_on_429 or attempt >= attempts - 1:
+                        if not retry_on_429:
+                            print(f"[RiotAPI] Rate limit hit in {context}. Retry after: {retry_after}s (retries disabled)")
+                            return None
+                        if attempt >= attempts - 1:
                             print(f"[RiotAPI] Rate limit hit in {context}. Retry after: {retry_after}s (exhausted retries)")
                             return None
                         print(f"[RiotAPI] Rate limit hit in {context}. Retrying after {retry_after}s ({attempt + 1}/{attempts - 1})...")

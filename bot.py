@@ -1855,7 +1855,18 @@ async def update_historical_match_recaps(
 
 
 _checked_non_squad_matches: set = set()
+_non_squad_cache_puuids: frozenset = frozenset()
 _MAX_NON_SQUAD_CACHE = 2000
+
+
+def _sync_non_squad_cache_for_linked(linked_puuids: dict) -> frozenset:
+    """Invalidates the non-squad match cache whenever the set of linked PUUIDs changes."""
+    global _non_squad_cache_puuids
+    sig = frozenset(linked_puuids.keys())
+    if sig != _non_squad_cache_puuids:
+        _checked_non_squad_matches.clear()
+        _non_squad_cache_puuids = sig
+    return sig
 
 
 async def check_and_sync_recent_matches(guild: discord.Guild = None) -> list:
@@ -1871,12 +1882,15 @@ async def check_and_sync_recent_matches(guild: discord.Guild = None) -> list:
     if not linked:
         return []
 
+    _sync_non_squad_cache_for_linked(linked)
     new_logged = []
     seen_match_ids = set()
 
-    for puuid in linked.keys():
+    for puuid in list(linked.keys()):
         match_ids = await riot_client.get_recent_match_ids(puuid, count=5)
         for mid in match_ids:
+            # Refresh cache state in case /link-riot added an account while awaiting
+            _sync_non_squad_cache_for_linked(stats_mgr.get_linked_puuids())
             if mid in seen_match_ids or mid in _checked_non_squad_matches or stats_mgr.is_match_logged(mid):
                 continue
             seen_match_ids.add(mid)
@@ -1885,19 +1899,25 @@ async def check_and_sync_recent_matches(guild: discord.Guild = None) -> list:
             if not match_data:
                 continue
 
+            # Re-read linked PUUIDs after network I/O so accounts linked mid-poll are included
+            latest_linked = stats_mgr.get_linked_puuids()
+            eval_sig = _sync_non_squad_cache_for_linked(latest_linked)
+
             # Only fetch Match-v5 Timeline for non-remake squad matches (saves API calls on solo games/remakes)
             timeline_data = None
             if not is_remake_match(match_data):
                 participants = (match_data.get("info") or {}).get("participants") or []
-                t100 = sum(1 for p in participants if p.get("teamId") == 100 and p.get("puuid") in linked)
-                t200 = sum(1 for p in participants if p.get("teamId") == 200 and p.get("puuid") in linked)
+                t100 = sum(1 for p in participants if p.get("teamId") == 100 and p.get("puuid") in latest_linked)
+                t200 = sum(1 for p in participants if p.get("teamId") == 200 and p.get("puuid") in latest_linked)
                 if max(t100, t200) >= MIN_SQUAD_SIZE:
                     timeline_data = await riot_client.get_match_timeline(mid)
+                    latest_linked = stats_mgr.get_linked_puuids()
+                    eval_sig = _sync_non_squad_cache_for_linked(latest_linked)
 
             # Parse squad match (minimum configured squad members together, up to full 5-stack)
             record = riot_client.parse_squad_match(
                 match_data,
-                linked,
+                latest_linked,
                 min_squad_size=MIN_SQUAD_SIZE,
                 timeline_data=timeline_data,
             )
@@ -1906,9 +1926,12 @@ async def check_and_sync_recent_matches(guild: discord.Guild = None) -> list:
                 if is_new:
                     new_logged.append(saved)
             else:
-                if len(_checked_non_squad_matches) >= _MAX_NON_SQUAD_CACHE:
-                    _checked_non_squad_matches.clear()
-                _checked_non_squad_matches.add(mid)
+                # Only cache as non-squad if no new accounts were linked during evaluation
+                post_sig = _sync_non_squad_cache_for_linked(stats_mgr.get_linked_puuids())
+                if post_sig == eval_sig:
+                    if len(_checked_non_squad_matches) >= _MAX_NON_SQUAD_CACHE:
+                        _checked_non_squad_matches.clear()
+                    _checked_non_squad_matches.add(mid)
 
     return new_logged
 
