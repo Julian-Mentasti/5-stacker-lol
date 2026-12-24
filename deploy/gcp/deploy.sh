@@ -19,6 +19,9 @@ SECRET_DISCORD="five-stacker-discord-token"
 SECRET_RIOT="five-stacker-riot-key"
 SECRET_GITHUB="five-stacker-github-token"
 
+TMP_META_CFG="$(mktemp)"
+trap 'rm -f "$TMP_META_CFG"' EXIT
+
 echo "================================================================"
 echo "  5-Stack Coordinator — GCP Always-Free 1-Click Deployment"
 echo "================================================================"
@@ -105,11 +108,24 @@ RIOT_REGION="${RIOT_REGION:-americas}"
 read -rp "GitHub Repo for Pages/Feedback (owner/repo, optional) []: " GITHUB_REPO
 GITHUB_REPO="${GITHUB_REPO:-}"
 
+DASHBOARD_LOCAL_SERVER="false"
+DASHBOARD_SOURCE_RANGES=""
 read -rp "Expose built-in web dashboard on port 8080? (y/N) [N]: " EXPOSE_DASH
 if [[ "${EXPOSE_DASH,,}" == "y" || "${EXPOSE_DASH,,}" == "yes" ]]; then
   DASHBOARD_LOCAL_SERVER="true"
-else
-  DASHBOARD_LOCAL_SERVER="false"
+  echo ""
+  echo "Note: The built-in dashboard has no authentication. Restrict port 8080 to trusted IP CIDRs"
+  echo "(e.g. your home IP like 203.0.113.10/32, comma-separated, or 0.0.0.0/0 to intentionally make it public)."
+  DETECTED_IP="$(curl -sf --max-time 3 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)"
+  DEFAULT_CIDR="${DETECTED_IP:+${DETECTED_IP}/32}"
+  while [[ -z "$DASHBOARD_SOURCE_RANGES" ]]; do
+    if [[ -n "$DEFAULT_CIDR" ]]; then
+      read -rp "Allowed source CIDR(s) for port 8080 [${DEFAULT_CIDR}]: " INPUT_CIDR
+      DASHBOARD_SOURCE_RANGES="${INPUT_CIDR:-$DEFAULT_CIDR}"
+    else
+      read -rp "Allowed source CIDR(s) for port 8080 (required, e.g. 203.0.113.10/32): " DASHBOARD_SOURCE_RANGES
+    fi
+  done
 fi
 
 # 5. Enable required GCP APIs
@@ -148,17 +164,40 @@ upsert_secret() {
 
 echo "[3/5] Storing secrets in GCP Secret Manager..."
 upsert_secret "$SECRET_DISCORD" "$DISCORD_BOT_TOKEN"
+
+SECRET_RIOT_REF=""
 if [[ -n "$RIOT_API_KEY" ]]; then
   upsert_secret "$SECRET_RIOT" "$RIOT_API_KEY"
+  SECRET_RIOT_REF="$SECRET_RIOT"
+elif gcloud secrets describe "$SECRET_RIOT" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  SECRET_RIOT_REF="$SECRET_RIOT"
 fi
+
+SECRET_GITHUB_REF=""
 if [[ -n "$GITHUB_TOKEN" ]]; then
   upsert_secret "$SECRET_GITHUB" "$GITHUB_TOKEN"
+  SECRET_GITHUB_REF="$SECRET_GITHUB"
+elif gcloud secrets describe "$SECRET_GITHUB" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  SECRET_GITHUB_REF="$SECRET_GITHUB"
 fi
 
-# 7. Create or update the Always-Free e2-micro VM
-# Use a custom delimiter (^@^ -> @) so commas inside squad/role names never split metadata pairs
-METADATA_ARGS="^@^repo-url=${REPO_URL}@git-branch=${GIT_BRANCH}@group-name=${GROUP_NAME}@coordination-channel=${COORDINATION_CHANNEL}@roster-role=${ROSTER_ROLE}@server-timezone=${SERVER_TIMEZONE}@riot-region=${RIOT_REGION}@github-repo=${GITHUB_REPO}@dashboard-local-server=${DASHBOARD_LOCAL_SERVER}@secret-discord=${SECRET_DISCORD}@secret-riot=${SECRET_RIOT}@secret-github=${SECRET_GITHUB}"
+# Write non-secret config to a metadata file so commas, '@', spaces, or '=' in values never split pairs
+cat > "$TMP_META_CFG" <<EOF
+REPO_URL=${REPO_URL}
+GIT_BRANCH=${GIT_BRANCH}
+GROUP_NAME=${GROUP_NAME}
+COORDINATION_CHANNEL=${COORDINATION_CHANNEL}
+ROSTER_ROLE=${ROSTER_ROLE}
+SERVER_TIMEZONE=${SERVER_TIMEZONE}
+RIOT_REGION=${RIOT_REGION}
+GITHUB_REPO=${GITHUB_REPO}
+DASHBOARD_LOCAL_SERVER=${DASHBOARD_LOCAL_SERVER}
+SECRET_DISCORD=${SECRET_DISCORD}
+SECRET_RIOT=${SECRET_RIOT_REF}
+SECRET_GITHUB=${SECRET_GITHUB_REF}
+EOF
 
+# 7. Create or update the Always-Free e2-micro VM
 TAGS_ARG="five-stacker-bot"
 if [[ "$DASHBOARD_LOCAL_SERVER" == "true" ]]; then
   TAGS_ARG="five-stacker-bot,five-stacker-dashboard"
@@ -170,8 +209,7 @@ if gcloud compute instances describe "$VM_NAME" --zone="$ZONE" --project="$PROJE
   gcloud compute instances add-metadata "$VM_NAME" \
     --zone="$ZONE" \
     --project="$PROJECT_ID" \
-    --metadata="$METADATA_ARGS" \
-    --metadata-from-file="startup-script=${SCRIPT_DIR}/vm-startup.sh"
+    --metadata-from-file="startup-script=${SCRIPT_DIR}/vm-startup.sh,app-config=${TMP_META_CFG}"
   if [[ "$DASHBOARD_LOCAL_SERVER" == "true" ]]; then
     gcloud compute instances add-tags "$VM_NAME" \
       --zone="$ZONE" \
@@ -183,8 +221,10 @@ if gcloud compute instances describe "$VM_NAME" --zone="$ZONE" --project="$PROJE
       --project="$PROJECT_ID" \
       --tags="five-stacker-dashboard" >/dev/null 2>&1 || true
   fi
-  gcloud compute ssh "$VM_NAME" --zone="$ZONE" --project="$PROJECT_ID" \
-    --command="sudo google_metadata_script_runner startup"
+  if ! gcloud compute ssh "$VM_NAME" --zone="$ZONE" --project="$PROJECT_ID" \
+    --command="sudo google_metadata_script_runner startup"; then
+    echo "Warning: Could not SSH into '${VM_NAME}' (it may be stopped or still booting). Updated metadata will apply on next boot."
+  fi
 else
   gcloud compute instances create "$VM_NAME" \
     --zone="$ZONE" \
@@ -197,25 +237,31 @@ else
     --service-account="$SA_EMAIL" \
     --scopes="https://www.googleapis.com/auth/cloud-platform" \
     --tags="$TAGS_ARG" \
-    --metadata="$METADATA_ARGS" \
-    --metadata-from-file="startup-script=${SCRIPT_DIR}/vm-startup.sh"
+    --metadata-from-file="startup-script=${SCRIPT_DIR}/vm-startup.sh,app-config=${TMP_META_CFG}"
 fi
 
-# 8. Optional firewall rule if local web dashboard is enabled
+# 8. Optional firewall rule restricted to explicit source CIDRs if local web dashboard is enabled
 if [[ "$DASHBOARD_LOCAL_SERVER" == "true" ]]; then
-  echo "[5/5] Ensuring firewall rule for port 8080 (built-in dashboard)..."
-  if ! gcloud compute firewall-rules describe allow-five-stacker-dashboard --project="$PROJECT_ID" >/dev/null 2>&1; then
+  echo "[5/5] Ensuring firewall rule for port 8080 restricted to ${DASHBOARD_SOURCE_RANGES}..."
+  if gcloud compute firewall-rules describe allow-five-stacker-dashboard --project="$PROJECT_ID" >/dev/null 2>&1; then
+    gcloud compute firewall-rules update allow-five-stacker-dashboard \
+      --project="$PROJECT_ID" \
+      --allow="tcp:8080" \
+      --source-ranges="$DASHBOARD_SOURCE_RANGES" \
+      --target-tags="five-stacker-dashboard" >/dev/null
+  else
     gcloud compute firewall-rules create allow-five-stacker-dashboard \
       --project="$PROJECT_ID" \
       --allow="tcp:8080" \
+      --source-ranges="$DASHBOARD_SOURCE_RANGES" \
       --target-tags="five-stacker-dashboard" \
-      --description="Allow HTTP access to 5-Stack Coordinator built-in web dashboard"
+      --description="Allow restricted HTTP access to 5-Stack Coordinator built-in web dashboard"
   fi
 else
   echo "[5/5] Built-in dashboard disabled (zero inbound ports exposed)."
 fi
 
-EXTERNAL_IP="$(gcloud compute instances describe "$VM_NAME" --zone="$ZONE" --project="$PROJECT_ID" --format='get(networkInterfaces[0].accessConfigs[0].natIP)')"
+EXTERNAL_IP="$(gcloud compute instances describe "$VM_NAME" --zone="$ZONE" --project="$PROJECT_ID" --format='get(networkInterfaces[0].accessConfigs[0].natIP)' 2>/dev/null || true)"
 
 echo ""
 echo "================================================================"
@@ -224,7 +270,7 @@ echo "================================================================"
 echo "  VM Name : ${VM_NAME} (${ZONE}, e2-micro)"
 echo "  IP      : ${EXTERNAL_IP:-pending}"
 if [[ "$DASHBOARD_LOCAL_SERVER" == "true" && -n "$EXTERNAL_IP" ]]; then
-  echo "  Web UI  : http://${EXTERNAL_IP}:8080"
+  echo "  Web UI  : http://${EXTERNAL_IP}:8080 (allowed CIDRs: ${DASHBOARD_SOURCE_RANGES})"
 fi
 echo ""
 echo "Useful commands:"
