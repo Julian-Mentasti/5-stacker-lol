@@ -249,6 +249,34 @@
         </div>
       </div>
     </section>
+
+    <section class="faq-section" id="live-usage-section" data-telemetry-stats-url="">
+      <h3>5. Live Community Usage (Opt-In Anonymous Telemetry)</h3>
+      <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 0.9rem;">
+        Self-hosted squads can optionally opt in via <code>setup_wizard.py</code> to share strictly anonymous, PII-free aggregate counts (no Discord IDs, names, Riot IDs, or IPs). When <code>data-telemetry-stats-url</code> is set to your deployed Cloudflare Worker <code>/stats</code> endpoint, these counters update automatically.
+      </p>
+      <div class="cs-flow-strip">
+        <div class="cs-step-card">
+          <div style="font-size: 0.76rem; color: var(--text-muted); text-transform: uppercase;">Active Squads (30d)</div>
+          <div id="tel-active-squads" style="font-size: 1.4rem; font-weight: 800; color: var(--cyan-bright); margin-top: 0.2rem;">—</div>
+        </div>
+        <div class="cs-step-card gold">
+          <div style="font-size: 0.76rem; color: var(--text-muted); text-transform: uppercase;">Sessions Organized</div>
+          <div id="tel-total-sessions" style="font-size: 1.4rem; font-weight: 800; color: var(--gold-bright); margin-top: 0.2rem;">—</div>
+        </div>
+        <div class="cs-step-card">
+          <div style="font-size: 0.76rem; color: var(--text-muted); text-transform: uppercase;">Matches Tracked</div>
+          <div id="tel-total-matches" style="font-size: 1.4rem; font-weight: 800; color: var(--cyan-bright); margin-top: 0.2rem;">—</div>
+        </div>
+        <div class="cs-step-card gold">
+          <div style="font-size: 0.76rem; color: var(--text-muted); text-transform: uppercase;">Dashboard Views (30d)</div>
+          <div id="tel-web-views" style="font-size: 1.4rem; font-weight: 800; color: var(--gold-bright); margin-top: 0.2rem;">—</div>
+        </div>
+      </div>
+      <div id="tel-status-note" style="font-size: 0.76rem; color: var(--text-muted); margin-top: 0.65rem;">
+        Deploy <code>telemetry-worker/</code> and set <code>data-telemetry-stats-url</code> to activate live community counters.
+      </div>
+    </section>
   </main>
 
   <footer>
@@ -257,5 +285,31 @@
     <a href="./index.html?mode=live">Live Squad View</a> •
     <a href="https://jgdclima.github.io/portfolio/projects/" target="_blank" rel="noopener">Portfolio Projects</a>
   </footer>
+
+  <script>
+    (function () {
+      const section = document.getElementById('live-usage-section');
+      const statsUrl = (section?.dataset.telemetryStatsUrl || '').trim();
+      if (!statsUrl) return;
+      fetch(statsUrl, { cache: 'no-cache' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(stats => {
+          if (!stats) return;
+          const set = (id, val) => {
+            const el = document.getElementById(id);
+            if (el && typeof val === 'number') el.textContent = val.toLocaleString();
+          };
+          set('tel-active-squads', stats.active_squads_30d);
+          set('tel-total-sessions', stats.total_sessions);
+          set('tel-total-matches', stats.total_matches);
+          set('tel-web-views', stats.web_views_30d);
+          const note = document.getElementById('tel-status-note');
+          if (note && stats.updated_at) {
+            note.textContent = `Live anonymous telemetry updated ${new Date(stats.updated_at).toLocaleString()}.`;
+          }
+        })
+        .catch(() => {});
+    })();
+  </script>
 </body>
 </html>
