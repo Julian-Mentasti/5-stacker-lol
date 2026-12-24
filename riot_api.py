@@ -28,6 +28,8 @@ QUEUE_NAMES = {
     1900: "Pick URF",
 }
 
+SUMMONERS_RIFT_QUEUES = frozenset({400, 420, 430, 440, 490, 700})
+
 POSITION_MAP = {
     "TOP": "Top",
     "JUNGLE": "Jungle",
@@ -35,6 +37,16 @@ POSITION_MAP = {
     "BOTTOM": "Bot",
     "UTILITY": "Support"
 }
+
+DEFAULT_HTTP_TIMEOUT_SEC = 15
+MAX_RATE_LIMIT_RETRIES = 3
+
+
+def is_summoners_rift_queue(queue_id: Optional[int]) -> bool:
+    """Returns True for standard 5v5 Summoner's Rift queues (or unknown/manual queue_id 0)."""
+    if queue_id is None or queue_id == 0:
+        return True
+    return int(queue_id) in SUMMONERS_RIFT_QUEUES
 
 
 REMAKE_MAX_DURATION_SEC = 300  # 5 minutes
@@ -68,9 +80,51 @@ class RiotAPIClient:
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
-                headers={"X-Riot-Token": self.api_key}
+                headers={"X-Riot-Token": self.api_key},
+                timeout=aiohttp.ClientTimeout(total=DEFAULT_HTTP_TIMEOUT_SEC),
             )
         return self._session
+
+    async def _request_json(
+        self,
+        url: str,
+        context: str,
+        max_retries: int = MAX_RATE_LIMIT_RETRIES,
+        retry_on_429: bool = True,
+    ):
+        """Executes a Riot API GET request with bounded HTTP 429 backoff and timeouts."""
+        session = await self._get_session()
+        attempts = max(1, max_retries + 1) if retry_on_429 else 1
+
+        for attempt in range(attempts):
+            try:
+                async with session.get(url) as resp:
+                    if resp.status == 200:
+                        return await resp.json()
+                    if resp.status == 404:
+                        return None
+                    if resp.status in (401, 403):
+                        print(f"[RiotAPI] Error {resp.status} in {context}: Riot API Key is invalid or expired.")
+                        return None
+                    if resp.status == 429:
+                        raw_retry = resp.headers.get("Retry-After", "5")
+                        try:
+                            retry_after = max(1.0, min(30.0, float(raw_retry)))
+                        except (TypeError, ValueError):
+                            retry_after = 5.0
+                        if not retry_on_429 or attempt >= attempts - 1:
+                            print(f"[RiotAPI] Rate limit hit in {context}. Retry after: {retry_after}s (exhausted retries)")
+                            return None
+                        print(f"[RiotAPI] Rate limit hit in {context}. Retrying after {retry_after}s ({attempt + 1}/{attempts - 1})...")
+                        await asyncio.sleep(retry_after)
+                        continue
+                    text = await resp.text()
+                    print(f"[RiotAPI] {context} error {resp.status}: {text[:200]}")
+                    return None
+            except Exception as e:
+                print(f"[RiotAPI] Exception in {context}: {e}")
+                return None
+        return None
 
     async def close(self):
         if self._session and not self._session.closed:
@@ -90,28 +144,8 @@ class RiotAPIClient:
         clean_game_name = urllib.parse.quote(game_name.strip())
         clean_tag_line = urllib.parse.quote(tag_line.strip().lstrip("#"))
         url = f"{self.base_url}/riot/account/v1/accounts/by-riot-id/{clean_game_name}/{clean_tag_line}"
-
-        session = await self._get_session()
-        try:
-            async with session.get(url) as resp:
-                if resp.status == 200:
-                    return await resp.json()
-                elif resp.status == 404:
-                    return None
-                elif resp.status == 403:
-                    print("[RiotAPI] Error 403: Riot API Key is invalid or expired.")
-                    return None
-                elif resp.status == 429:
-                    retry_after = resp.headers.get("Retry-After", "5")
-                    print(f"[RiotAPI] Rate limit hit. Retry after: {retry_after}s")
-                    return None
-                else:
-                    text = await resp.text()
-                    print(f"[RiotAPI] get_account_by_riot_id error {resp.status}: {text}")
-                    return None
-        except Exception as e:
-            print(f"[RiotAPI] Exception in get_account_by_riot_id: {e}")
-            return None
+        res = await self._request_json(url, "get_account_by_riot_id", retry_on_429=False)
+        return res if isinstance(res, dict) else None
 
     async def get_recent_match_ids(self, puuid: str, count: int = 5, start_time: Optional[int] = None) -> List[str]:
         """
@@ -125,26 +159,8 @@ class RiotAPIClient:
         if start_time:
             url += f"&startTime={start_time}"
 
-        session = await self._get_session()
-        try:
-            async with session.get(url) as resp:
-                if resp.status == 200:
-                    return await resp.json()
-                elif resp.status in (401, 403):
-                    print(f"[RiotAPI] Error {resp.status} in get_recent_match_ids: Riot API Key is invalid or expired.")
-                    return []
-                elif resp.status == 429:
-                    retry_after = int(resp.headers.get("Retry-After", "5"))
-                    print(f"[RiotAPI] Rate limit hit in get_recent_match_ids. Retrying after {retry_after}s...")
-                    await asyncio.sleep(retry_after)
-                    return await self.get_recent_match_ids(puuid, count=count, start_time=start_time)
-                else:
-                    text = await resp.text()
-                    print(f"[RiotAPI] get_recent_match_ids error {resp.status}: {text[:200]}")
-                    return []
-        except Exception as e:
-            print(f"[RiotAPI] Exception in get_recent_match_ids: {e}")
-            return []
+        res = await self._request_json(url, "get_recent_match_ids")
+        return res if isinstance(res, list) else []
 
     async def get_match_details(self, match_id: str) -> Optional[dict]:
         """
@@ -155,25 +171,8 @@ class RiotAPIClient:
             return None
 
         url = f"{self.base_url}/lol/match/v5/matches/{match_id}"
-        session = await self._get_session()
-        try:
-            async with session.get(url) as resp:
-                if resp.status == 200:
-                    return await resp.json()
-                elif resp.status in (401, 403):
-                    print(f"[RiotAPI] Error {resp.status} in get_match_details ({match_id}): Riot API Key is invalid or expired.")
-                    return None
-                elif resp.status == 429:
-                    retry_after = int(resp.headers.get("Retry-After", "5"))
-                    await asyncio.sleep(retry_after)
-                    return await self.get_match_details(match_id)
-                else:
-                    text = await resp.text()
-                    print(f"[RiotAPI] get_match_details ({match_id}) error {resp.status}: {text[:200]}")
-                    return None
-        except Exception as e:
-            print(f"[RiotAPI] Exception in get_match_details: {e}")
-            return None
+        res = await self._request_json(url, f"get_match_details ({match_id})")
+        return res if isinstance(res, dict) else None
 
     async def get_match_timeline(self, match_id: str) -> Optional[dict]:
         """
@@ -184,25 +183,8 @@ class RiotAPIClient:
             return None
 
         url = f"{self.base_url}/lol/match/v5/matches/{match_id}/timeline"
-        session = await self._get_session()
-        try:
-            async with session.get(url) as resp:
-                if resp.status == 200:
-                    return await resp.json()
-                elif resp.status in (401, 403):
-                    print(f"[RiotAPI] Error {resp.status} in get_match_timeline ({match_id}): Riot API Key is invalid or expired.")
-                    return None
-                elif resp.status == 429:
-                    retry_after = int(resp.headers.get("Retry-After", "5"))
-                    await asyncio.sleep(retry_after)
-                    return await self.get_match_timeline(match_id)
-                else:
-                    text = await resp.text()
-                    print(f"[RiotAPI] get_match_timeline ({match_id}) error {resp.status}: {text[:200]}")
-                    return None
-        except Exception as e:
-            print(f"[RiotAPI] Exception in get_match_timeline: {e}")
-            return None
+        res = await self._request_json(url, f"get_match_timeline ({match_id})")
+        return res if isinstance(res, dict) else None
 
     @staticmethod
     def extract_timeline_player_metrics(timeline_data: Optional[dict], match_data: dict) -> Dict[str, dict]:
@@ -390,7 +372,13 @@ class RiotAPIClient:
             )
 
             raw_pos = p.get("teamPosition", "").upper()
-            role = POSITION_MAP.get(raw_pos, raw_pos or "Flex")
+            base_role = POSITION_MAP.get(raw_pos, raw_pos or "Flex")
+            role = base_role
+            if role in lineup:
+                suffix = 2
+                while f"{base_role}_{suffix}" in lineup:
+                    suffix += 1
+                role = f"{base_role}_{suffix}"
 
             kills = p.get("kills", 0)
             deaths = p.get("deaths", 0)
@@ -461,6 +449,7 @@ class RiotAPIClient:
             "date": match_date,
             "mode": mode_name,
             "queue_id": queue_id,
+            "is_summoners_rift": is_summoners_rift_queue(queue_id),
             "result": result_str,
             "is_remake": is_remake,
             "duration_min": duration_min,

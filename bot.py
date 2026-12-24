@@ -1854,10 +1854,15 @@ async def update_historical_match_recaps(
     return summary
 
 
+_checked_non_squad_matches: set = set()
+_MAX_NON_SQUAD_CACHE = 2000
+
+
 async def check_and_sync_recent_matches(guild: discord.Guild = None) -> list:
     """
     Queries Riot API for recently completed matches of linked squad members.
     Logs any unrecorded squad matches and returns list of newly logged matches.
+    Caches inspected non-squad match IDs so solo games are not re-fetched every poll cycle.
     """
     if not riot_client.is_configured():
         return []
@@ -1872,7 +1877,7 @@ async def check_and_sync_recent_matches(guild: discord.Guild = None) -> list:
     for puuid in linked.keys():
         match_ids = await riot_client.get_recent_match_ids(puuid, count=5)
         for mid in match_ids:
-            if mid in seen_match_ids or stats_mgr.is_match_logged(mid):
+            if mid in seen_match_ids or mid in _checked_non_squad_matches or stats_mgr.is_match_logged(mid):
                 continue
             seen_match_ids.add(mid)
 
@@ -1900,6 +1905,10 @@ async def check_and_sync_recent_matches(guild: discord.Guild = None) -> list:
                 is_new, saved = stats_mgr.log_match(record)
                 if is_new:
                     new_logged.append(saved)
+            else:
+                if len(_checked_non_squad_matches) >= _MAX_NON_SQUAD_CACHE:
+                    _checked_non_squad_matches.clear()
+                _checked_non_squad_matches.add(mid)
 
     return new_logged
 
@@ -1961,6 +1970,9 @@ async def link_riot_cmd(interaction: discord.Interaction, riot_id: str, public: 
             if mid not in reconciled_match_ids:
                 reconciled_match_ids.append(mid)
         linked_now.append(actual_riot_id)
+    if linked_now:
+        # New linked accounts may retroactively qualify recently checked matches as squad games
+        _checked_non_squad_matches.clear()
 
     if not linked_now:
         failed_str = ", ".join(f"**{f}**" for f in failed_ids)
@@ -2535,14 +2547,21 @@ async def on_ready():
         )
 
 
+_orig_bot_close = bot.close
+
+
+async def _close_with_cleanup():
+    if riot_client:
+        await riot_client.close()
+    await _orig_bot_close()
+
+
+bot.close = _close_with_cleanup
+
+
 if __name__ == "__main__":
     TOKEN = os.getenv("DISCORD_BOT_TOKEN")
     if not TOKEN:
         print("Please set DISCORD_BOT_TOKEN environment variable in .env file.")
     else:
-        try:
-            bot.run(TOKEN)
-        finally:
-            if riot_client:
-                import asyncio
-                asyncio.run(riot_client.close())
+        bot.run(TOKEN)
