@@ -1,5 +1,6 @@
-# Environment variables
+# Environment & local configuration
 .env
+config.json
 
 # Python virtual environment & cache
 .venv/
@@ -9,8 +10,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Runtime data
+# Runtime data & generated dashboard payloads
 data/
+web/data/
 
 # IDE & OS files
 .vscode/

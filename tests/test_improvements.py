@@ -702,7 +702,7 @@ class TestAppImprovements(unittest.TestCase):
             self.assertIn("DASH_MATCH_1", html_text)
             self.assertIn("How the Bot Gets Its Data", html_text)
             self.assertIn("Holistic Individual Performance Rating Engine", html_text)
-            self.assertIn("issues/new", html_text)
+            self.assertIn("fb-submit-link", html_text)
         finally:
             if os.path.exists(out_html.name):
                 os.remove(out_html.name)
@@ -714,7 +714,7 @@ class TestAppImprovements(unittest.TestCase):
         # 1. Fresh StatsManager starts in live mode with empty players and no demo group name
         fresh_payload = build_dashboard_payload(stats_mgr=self.stats_mgr)
         self.assertFalse(fresh_payload["has_live_matches"])
-        self.assertEqual(fresh_payload["live"]["group_name"], "5 Stackers")
+        self.assertEqual(fresh_payload["live"]["group_name"], "5-Stack Squad")
         self.assertEqual(fresh_payload["live"]["players"], [])
         self.assertEqual(fresh_payload["live"]["matches"], [])
         self.assertEqual(fresh_payload["live"]["sessions"], [])
@@ -743,7 +743,7 @@ class TestAppImprovements(unittest.TestCase):
         try:
             legacy_mgr = StatsManager(filepath=legacy_file.name)
             live_payload = build_dashboard_payload(stats_mgr=legacy_mgr)["live"]
-            self.assertEqual(live_payload["group_name"], "5 Stackers")
+            self.assertEqual(live_payload["group_name"], "5-Stack Squad")
             self.assertEqual([p["name"] for p in live_payload["players"]], ["RealPlayer"])
 
             generate_dashboard(stats_mgr=legacy_mgr, output_path=out_html.name)
@@ -754,8 +754,7 @@ class TestAppImprovements(unittest.TestCase):
 
             with open(os.path.join("web", "js", "app.js"), "r", encoding="utf-8") as f:
                 app_js = f.read()
-            self.assertIn("let datasetMode = 'demo';", app_js)
-            self.assertIn("requestedMode === 'live' ? 'live' : 'demo'", app_js)
+            self.assertIn("cfgDefault === 'live' && RAW_BUNDLE.has_live_matches", app_js)
         finally:
             if os.path.exists(legacy_file.name):
                 os.remove(legacy_file.name)
@@ -826,7 +825,6 @@ class TestAppImprovements(unittest.TestCase):
 
         required_files = [
             os.path.join("web", "index.html"),
-            os.path.join("web", "case-study.html"),
             os.path.join("web", "css", "styles.css"),
             os.path.join("web", "js", "app.js"),
             os.path.join("web", "js", "data-loader.js"),

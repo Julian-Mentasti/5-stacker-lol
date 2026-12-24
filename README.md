@@ -6,17 +6,53 @@ This is where 5 Stacker Lol comes in. The app has 2 main interfaces. One is the 
 
 ---
 
+## 🚀 Quick Start for Your Group
+
+Want to run your own independent instance for your friends? Every channel name, role name, timezone, schedule window, button label, and inside joke is customizable via the built-in **Setup Wizard**.
+
+### Option 1: Local Python (Easiest)
+```bash
+git clone <your-repo-url>
+cd 5-stacker-lol
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python3 setup_wizard.py
+```
+`setup_wizard.py` opens a local web form at `http://127.0.0.1:8765` that guides you through:
+1. **Squad & Branding** (name, crest, timezone)
+2. **Discord Setup** (Bot Token test, interactive Bot Invite URL generator, channel & role names, optional Guild ID for instant slash-command sync)
+3. **Schedule & Region** (Riot routing region + optional Ranked 5s window toggle)
+4. **Optional Integrations & Web Portal**:
+   - **Built-in Web Server (Zero GitHub Needed)** — toggle on to serve the web dashboard directly from the bot at `http://localhost:8080`.
+   - **GitHub Pages (Free Public URL)** — 4-step click-by-click guide inside the wizard to auto-publish sanitized stats to `gh-pages`.
+   - **Riot API** (auto match tracking & coaching) and **GitHub Feedback** (`/feedback` tickets) — both cleanly auto-disable if skipped.
+5. **Flavor & Labels** (bench label, squad emoji, RSVP button labels, banners, and synergy thread titles)
+6. **Review, Save & Launch** (writes `.env` + `config.json` and launches the bot via `relaunch.py`)
+
+Re-run `python3 setup_wizard.py` anytime to edit settings — saved secrets in `.env` are kept intact unless replaced.
+
+### Option 2: Docker
+1. Run `python3 setup_wizard.py` (or copy `.env.example` → `.env` and `config.example.json` → `config.json`).
+2. Start the container:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Optional NAS guide: see [DEPLOYMENT_SYNOLOGY.md](DEPLOYMENT_SYNOLOGY.md) for Synology Container Manager setup.
+
+---
+
 ## 🔒 Server Configuration & Strict Channel Lock
 
-1. **Text Channel Lockdown (`#5-stackers`)**:
-   - All session coordination, polls, alerts, and commands are strictly locked to the **`#5-stackers`** text channel.
+1. **Text Channel Lockdown (Configurable via `config.json` / `COORDINATION_CHANNEL`)**:
+   - All session coordination, polls, alerts, and commands are strictly locked to your configured text channel (default: **`#5-stackers`**).
    - The bot **will not interact with, reply to, or message any other text channel** in your Discord server.
-   - Any commands attempted outside `#5-stackers` are silently rejected with an ephemeral notice.
+   - Any commands attempted outside that channel are rejected with an ephemeral notice.
 
-2. **Roster Definition by Role (`@LOLers`)**:
-   - The squad roster is defined by the **`@LOLers`** role in your server.
-   - Only members with the **`@LOLers`** role can propose sessions, RSVP to the starting 5 or substitute bench, and appear on the official `/roster`.
-   - When a 5-player quorum is reached, the bot alerts the starting 5 and mentions `@LOLers` inside `#5-stackers`.
+2. **Roster Definition by Role (Configurable via `config.json` / `ROSTER_ROLE`)**:
+   - The squad roster is defined by your configured Discord role (default: **`@LoL Squad`**).
+   - Only members with that role can propose sessions, RSVP to the starting 5 or substitute bench, and appear on the official `/roster`.
+   - When a 5-player quorum is reached, the bot alerts the starting 5 and mentions your roster role inside your coordination channel.
 
 ---
 
@@ -51,11 +87,10 @@ This is where 5 Stacker Lol comes in. The app has 2 main interfaces. One is the 
   - Persistent buttons that survive bot reboots without failing.
   - Native **Multi-Select Role Dropdown**: Players can select 1 to 5 role preferences (e.g. `Mid` + `Bot`).
 
-* **Interactive Modular Hextech Web Dashboard & Portfolio Case Study (`web/`)**:
-  - Modular Vanilla ES frontend (`web/index.html`, `web/case-study.html`, `web/css/styles.css`, `web/js/*.js`) paired with decoupled, privacy-sanitized JSON payloads (`web/data/live_payload.json`, `web/data/demo_payload.json`) and a zero-CORS `file://` fallback bundle (`web/data/dashboard_bundle.js`).
-  - Automatically exports local payloads on bot startup and whenever stats save (`StatsManager.save()`), and pushes sanitized live match data to GitHub Pages (`gh-pages` branch) whenever new matches are logged or synced.
-  - Features a **5-Stack Lineup & Role Optimizer (`🧠 Squad Builder`)** evaluating all `5! = 120` lane permutations, interactive **6-Pillar Radar Charts** with head-to-head player comparisons, **Automated Executive Insights**, **Demo Preview** default (`?mode=demo`) with one-click **Live Data** toggle (`?mode=live`), and a dedicated **Product & Analytics Case Study (`web/case-study.html`)**.
-  - Works offline over `file://`, on Synology NAS / Nginx, or live on GitHub Pages (`jgdclima.github.io/5-stacker-lol/`), or previewed locally via `python export_dashboard.py --serve`.
+* **Interactive Modular Hextech Web Dashboard (`web/`)**:
+  - Modular Vanilla ES frontend (`web/index.html`, `web/css/styles.css`, `web/js/*.js`) paired with decoupled, privacy-sanitized JSON payloads (`web/data/live_payload.json`, `web/data/demo_payload.json`) and a zero-CORS `file://` fallback bundle (`web/data/dashboard_bundle.js`).
+  - Automatically exports local payloads on bot startup and whenever stats save (`StatsManager.save()`). Can be served locally via the built-in web server toggle (`dashboard.local_server_enabled` in `config.json`), previewed via `python export_dashboard.py --serve`, or optionally synced to GitHub Pages (`gh-pages` branch).
+  - Features a **5-Stack Lineup & Role Optimizer (`🧠 Squad Builder`)** evaluating all `5! = 120` lane permutations, interactive **6-Pillar Radar Charts** with head-to-head player comparisons, **Automated Executive Insights**, and **Live Data** default with one-click **Demo Preview** fallback when no live matches exist yet.
 
 ---
 
@@ -198,25 +233,21 @@ python export_dashboard.py --data data/league_stats.json --push-gh-pages
    - Copy the generated URL and open it in your browser to invite the bot to your Discord server.
 
 ### Step 2: Set Up Server Channel & Role
-1. In your Discord server, create a text channel named **`#5-stackers`**.
-2. Create a server role named **`LOLers`** and assign it to the group of friends who play League.
+1. In your Discord server, create a text channel matching your configured `coordination_channel` (e.g., **`#5-stackers`**).
+2. Create a server role matching your configured `roster_role` (e.g., **`LoL Squad`**) and assign it to the group of friends who play League.
 
-### Step 3: Configure Environment Variables
-Copy `.env.example` to `.env`:
+### Step 3: Configure via Setup Wizard (Recommended)
+Run `python3 setup_wizard.py` to generate `.env` and `config.json` interactively, or copy `.env.example` → `.env` and `config.example.json` → `config.json` manually:
 ```bash
 cp .env.example .env
+cp config.example.json config.json
 ```
-Edit `.env`:
+Minimal `.env`:
 ```env
 DISCORD_BOT_TOKEN=your_actual_bot_token_here
-COORDINATION_CHANNEL=5-stackers
-ROSTER_ROLE=LOLers
-SERVER_TIMEZONE=America/Vancouver
-
-# Riot Games Developer API (https://developer.riotgames.com/)
-RIOT_API_KEY=RGAPI-your-riot-api-key-here
-RIOT_REGION=americas
-AUTO_TRACKING_INTERVAL_MINUTES=2
+# Optional:
+RIOT_API_KEY=
+GITHUB_TOKEN=
 ```
 
 ### Step 4: Install Dependencies & Run
@@ -255,11 +286,11 @@ python relaunch.py
 | `/queue-check [public]` | Check current Ranked 5s window status and next opening (ephemeral by default). |
 | `/synergy <pair_type> [public]` | View duo chemistry across Botlane, Mid + Jungle, Top + Jungle, or Support + Jungle (ephemeral by default, links to the living Synergy Thread). |
 | `/botlane [public]` | Quick shortcut to display Bot + Support duo chemistry ratings and win rates (ephemeral by default). |
-| `/roster [public]` | View all server members who have the `@LOLers` role, their linked Riot ID(s), and their match stats (ephemeral by default). |
+| `/roster [public]` | View all server members who have the configured roster role, their linked Riot ID(s), and their match stats (ephemeral by default). |
 | `/link-riot <riot_id> [public]` | Link one or more Riot IDs (`GameName#TagLine`, or comma-separated `Main#NA1, Alt#NA1`) to your Discord account. Running `/link-riot` with a new Riot ID adds it to your profile so all your accounts aggregate stats together. |
 | `/sync-matches [public]` | Manually trigger an immediate Riot API check for recent squad matches and update living synergy threads. |
 | `/log-match ... [public]` | Manually record a finished match outcome, botlane combo, KDA, and MVP, updating living synergy threads. |
-| `/feedback [category]` | Open a modal form to submit a Bug Report, Feature Request, or UX idea that automatically creates a GitHub Issue on `jgdclima/5-stacker-lol` (also accessible via the **💡 Feedback** button on session cards). |
+| `/feedback [category]` | Open a modal form to submit a Bug Report, Feature Request, or UX idea that automatically creates a GitHub Issue on your configured repository (hidden/disabled if no `GITHUB_REPO` is configured). |
 
 ---
 

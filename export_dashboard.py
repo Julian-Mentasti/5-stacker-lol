@@ -7,6 +7,8 @@ consumed by the modular ES frontend in `web/`. Also supports pushing sanitized l
 telemetry directly to the `gh-pages` branch via the GitHub Contents API.
 """
 
+from __future__ import annotations
+
 import argparse
 import asyncio
 import base64
@@ -21,6 +23,7 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 
+from config import get_config
 from data_manager import (
     DEFAULT_DATA_PATH,
     DEFAULT_GROUP_NAME,
@@ -47,7 +50,7 @@ from rating_engine import (
 DEFAULT_WEB_DIR = "web"
 DEFAULT_DATA_DIR = os.path.join(DEFAULT_WEB_DIR, "data")
 DEFAULT_OUTPUT_PATH = os.path.join(DEFAULT_WEB_DIR, "index.html")
-DEFAULT_GITHUB_REPO = "jgdclima/5-stacker-lol"
+DEFAULT_GITHUB_REPO = ""
 DEFAULT_GH_PAGES_BRANCH = "gh-pages"
 DEFAULT_GH_PAGES_LIVE_PATH = "data/live_payload.json"
 STANDARD_ROLES = ("Top", "Jungle", "Mid", "Bot", "Support")
@@ -804,11 +807,31 @@ def build_dashboard_payload(stats_mgr: Optional[StatsManager] = None, filepath: 
     live_payload = sanitize_live_payload(raw_live)
     demo_payload = _build_demo_dataset()
 
-    github_repo = (os.getenv("GITHUB_REPO") or DEFAULT_GITHUB_REPO).strip()
+    cfg = get_config()
+    gh_pages_cfg = cfg.get("integrations", {}).get("github_pages", {})
+    gh_fb_cfg = cfg.get("integrations", {}).get("github_feedback", {})
+    discord_cfg = cfg.get("discord", {})
+    dash_cfg = cfg.get("dashboard", {})
+    github_repo = (
+        os.getenv("GITHUB_REPO")
+        or gh_fb_cfg.get("repo")
+        or gh_pages_cfg.get("repo")
+        or DEFAULT_GITHUB_REPO
+    ).strip()
+
+    branding = {
+        "group_name": cfg.get("group_name") or DEFAULT_GROUP_NAME,
+        "crest": cfg.get("dashboard_crest") or "5S",
+        "roster_role": discord_cfg.get("roster_role") or "LoL Squad",
+        "coordination_channel": discord_cfg.get("coordination_channel") or "5-stackers",
+        "github_repo": github_repo,
+        "default_mode": dash_cfg.get("default_mode") or "live",
+    }
 
     return {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "github_repo": github_repo,
+        "branding": branding,
         "has_live_matches": len(live_payload["matches"]) > 0 or len(live_payload["sessions"]) > 0,
         "live": live_payload,
         "demo": demo_payload,
@@ -829,6 +852,7 @@ def build_live_payload_document(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "generated_at": payload["generated_at"],
         "github_repo": payload["github_repo"],
+        "branding": payload.get("branding", {}),
         "has_live_matches": payload["has_live_matches"],
         "rating_formulas": payload["rating_formulas"],
         "dataset": payload["live"],
@@ -840,6 +864,7 @@ def build_demo_payload_document(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "generated_at": payload["generated_at"],
         "github_repo": payload["github_repo"],
+        "branding": payload.get("branding", {}),
         "rating_formulas": payload["rating_formulas"],
         "dataset": payload["demo"],
     }
@@ -934,16 +959,40 @@ async def sync_live_payload_to_github_pages(
     stats_mgr: Optional[StatsManager] = None,
     repo: Optional[str] = None,
     token: Optional[str] = None,
-    branch: str = DEFAULT_GH_PAGES_BRANCH,
-    target_path: str = DEFAULT_GH_PAGES_LIVE_PATH,
+    branch: Optional[str] = None,
+    target_path: Optional[str] = None,
     data_path: str = DEFAULT_DATA_PATH,
 ) -> Dict[str, Any]:
     """
     Pushes the privacy-sanitized `live_payload.json` directly to the `gh-pages` branch
-    via the GitHub Contents API so GitHub Pages stays synced with NAS match records.
+    via the GitHub Contents API so GitHub Pages stays synced with live match records.
     """
-    target_repo = (repo or os.getenv("GITHUB_REPO") or DEFAULT_GITHUB_REPO).strip()
+    gh_pages_cfg = get_config().get("integrations", {}).get("github_pages", {})
+    explicit_repo = repo is not None
+    if not explicit_repo and not gh_pages_cfg.get("enabled", False) and not os.getenv("GITHUB_REPO"):
+        return {
+            "success": False,
+            "skipped": True,
+            "reason": "GitHub Pages sync disabled in config.json",
+            "url": None,
+        }
+
+    target_repo = (
+        repo
+        if repo is not None
+        else (os.getenv("GITHUB_REPO") or gh_pages_cfg.get("repo") or DEFAULT_GITHUB_REPO)
+    ).strip()
     auth_token = (token if token is not None else os.getenv("GITHUB_TOKEN", "")).strip()
+    target_branch = (branch or gh_pages_cfg.get("branch") or DEFAULT_GH_PAGES_BRANCH).strip()
+    rel_target_path = (target_path or gh_pages_cfg.get("live_payload_path") or DEFAULT_GH_PAGES_LIVE_PATH).strip()
+
+    if not target_repo:
+        return {
+            "success": False,
+            "skipped": True,
+            "reason": "GITHUB_REPO not configured",
+            "url": None,
+        }
 
     if not auth_token:
         return {
@@ -959,7 +1008,7 @@ async def sync_live_payload_to_github_pages(
     live_json_str = json.dumps(live_doc, indent=2, ensure_ascii=False) + "\n"
     b64_content = base64.b64encode(live_json_str.encode("utf-8")).decode("ascii")
 
-    api_url = f"https://api.github.com/repos/{target_repo}/contents/{target_path}"
+    api_url = f"https://api.github.com/repos/{target_repo}/contents/{rel_target_path}"
     headers = {
         "Authorization": f"Bearer {auth_token}",
         "Accept": "application/vnd.github+json",
@@ -970,7 +1019,7 @@ async def sync_live_payload_to_github_pages(
     try:
         async with aiohttp.ClientSession() as session:
             existing_sha = None
-            async with session.get(api_url, headers=headers, params={"ref": branch}, timeout=15) as get_resp:
+            async with session.get(api_url, headers=headers, params={"ref": target_branch}, timeout=15) as get_resp:
                 if get_resp.status == 200:
                     existing_json = await get_resp.json()
                     existing_sha = existing_json.get("sha")
@@ -1000,7 +1049,7 @@ async def sync_live_payload_to_github_pages(
             put_body: Dict[str, Any] = {
                 "message": f"chore(data): sync sanitized live match stats ({total_matches} matches)",
                 "content": b64_content,
-                "branch": branch,
+                "branch": target_branch,
             }
             if existing_sha:
                 put_body["sha"] = existing_sha

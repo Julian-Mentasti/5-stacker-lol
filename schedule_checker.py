@@ -5,6 +5,8 @@ or whether it automatically falls back to Ranked Flex (5-player premade).
 Supports natural language time parsing via dateparser.
 """
 
+from __future__ import annotations
+
 import re
 from datetime import datetime, time, timedelta
 from typing import Optional, Tuple
@@ -84,15 +86,53 @@ def _fallback_parse_time(time_str: str, tz: pytz.BaseTzInfo, default_hour: int =
         return None
 
 
+DAY_SHORT_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _format_hour_12h(hour: int) -> str:
+    h = hour % 24
+    suffix = "AM" if h < 12 else "PM"
+    disp = h % 12 or 12
+    return f"{disp}{suffix}"
+
+
+def _format_days_label(days: List[int]) -> str:
+    ordered = sorted({d for d in days if 0 <= d <= 6})
+    if not ordered:
+        return "None"
+    if len(ordered) == 7:
+        return "Daily"
+    if ordered == list(range(ordered[0], ordered[-1] + 1)) and len(ordered) >= 3:
+        return f"{DAY_SHORT_NAMES[ordered[0]]}–{DAY_SHORT_NAMES[ordered[-1]]}"
+    return ", ".join(DAY_SHORT_NAMES[d] for d in ordered)
+
+
 class RankedSchedule:
-    def __init__(self, timezone_str: str = "America/Vancouver", start_hour: int = 20, end_hour: int = 1):
+    def __init__(
+        self,
+        timezone_str: str = "America/New_York",
+        start_hour: int = 20,
+        end_hour: int = 1,
+        active_days: Optional[List[int]] = None,
+        ranked_5s_enabled: bool = True,
+    ):
         self.timezone_str = timezone_str
         self.tz = pytz.timezone(timezone_str)
         # Default Riot 2026 Ranked 5s windows: Friday, Saturday, Sunday 20:00 - 01:00 (next day)
-        # Weekdays: 4=Friday, 5=Saturday, 6=Sunday
-        self.active_days = [4, 5, 6]
-        self.window_start_hour = start_hour  # 8:00 PM
-        self.window_end_hour = end_hour      # 1:00 AM next day
+        # Weekdays: 0=Monday .. 4=Friday, 5=Saturday, 6=Sunday
+        self.active_days = sorted({d for d in (active_days if active_days is not None else [4, 5, 6]) if 0 <= d <= 6})
+        self.window_start_hour = start_hour % 24  # default 8:00 PM
+        self.window_end_hour = end_hour % 24      # default 1:00 AM next day
+        self.ranked_5s_enabled = ranked_5s_enabled
+
+    def format_schedule_summary(self) -> str:
+        """Human-readable summary of the active Ranked 5s schedule window."""
+        if not self.ranked_5s_enabled or not self.active_days:
+            return "Ranked Flex & 5-Stack queues are available 24/7"
+        days_str = _format_days_label(self.active_days)
+        start_str = _format_hour_12h(self.window_start_hour)
+        end_str = _format_hour_12h(self.window_end_hour)
+        return f"Ranked 5s runs {days_str} {start_str}–{end_str}. Ranked Flex is 24/7"
 
     def parse_target_time(self, time_str: str) -> Tuple[datetime, str, bool]:
         """
@@ -153,17 +193,39 @@ class RankedSchedule:
         else:
             dt = dt.astimezone(self.tz)
 
+        if not self.ranked_5s_enabled or not self.active_days:
+            return {
+                "is_ranked_5s": False,
+                "mode": "Ranked Flex / Squad Queue",
+                "status": "FLEX_ONLY",
+                "description": "✅ Ranked Flex & 5-Stack queues are available 24/7 (Ranked 5s window check disabled).",
+                "evaluated_time": dt.strftime("%Y-%m-%d %I:%M %p %Z"),
+                "target_iso": dt.isoformat(),
+                "target_timestamp": int(dt.timestamp()),
+                "next_window_start": "N/A",
+                "next_window_iso": None,
+                "next_window_timestamp": None,
+            }
+
         weekday = dt.weekday()
         current_time = dt.time()
+        overflow_days = {(d + 1) % 7 for d in self.active_days}
 
         is_ranked_5s = False
 
-        # Case 1: Friday, Saturday, or Sunday between 20:00 and 23:59:59
-        if weekday in [4, 5, 6] and current_time >= time(self.window_start_hour, 0):
-            is_ranked_5s = True
-        # Case 2: Saturday, Sunday, or Monday between 00:00 and 01:00:00 (overflow from previous night)
-        elif weekday in [5, 6, 0] and current_time < time(self.window_end_hour, 0):
-            is_ranked_5s = True
+        if self.window_start_hour > self.window_end_hour:
+            # Overnight window (e.g. 20:00 - 01:00 next day)
+            if weekday in self.active_days and current_time >= time(self.window_start_hour, 0):
+                is_ranked_5s = True
+            elif weekday in overflow_days and current_time < time(self.window_end_hour, 0):
+                is_ranked_5s = True
+        elif self.window_start_hour < self.window_end_hour:
+            # Same-day window (e.g. 14:00 - 22:00)
+            if weekday in self.active_days and time(self.window_start_hour, 0) <= current_time < time(self.window_end_hour, 0):
+                is_ranked_5s = True
+        else:
+            # 24-hour window on active days
+            is_ranked_5s = weekday in self.active_days
 
         if is_ranked_5s:
             mode = "Ranked 5s (Weekend Queue)"
@@ -198,10 +260,13 @@ class RankedSchedule:
         else:
             dt = dt.astimezone(self.tz)
 
-        # Check the next 7 days for the next Friday, Saturday, or Sunday at window_start_hour
+        if not self.ranked_5s_enabled or not self.active_days:
+            return None
+
+        # Check the next 7 days for the next configured active day at window_start_hour
         for day_offset in range(8):
             candidate_date = (dt + timedelta(days=day_offset)).date()
             candidate_dt = self.tz.localize(datetime.combine(candidate_date, time(self.window_start_hour, 0)))
-            if candidate_dt.weekday() in [4, 5, 6] and candidate_dt > dt:
+            if candidate_dt.weekday() in self.active_days and candidate_dt > dt:
                 return candidate_dt
         return None

@@ -4,6 +4,8 @@ Supports creating GitHub issues directly via the GitHub REST API (if GITHUB_TOKE
 with an automatic fallback to the authenticated `gh` CLI (`gh issue create`).
 """
 
+from __future__ import annotations
+
 import asyncio
 import os
 import shutil
@@ -12,7 +14,10 @@ from typing import Dict, Any, List, Optional
 import aiohttp
 
 
-DEFAULT_GITHUB_REPO = "jgdclima/5-stacker-lol"
+from config import get_config
+
+
+DEFAULT_GITHUB_REPO = ""
 
 CATEGORY_LABELS: Dict[str, List[str]] = {
     "bug": ["bug"],
@@ -32,9 +37,17 @@ class GitHubTicketClient:
         self,
         repo: Optional[str] = None,
         token: Optional[str] = None,
+        enabled: Optional[bool] = None,
     ):
-        self.repo = (repo or os.getenv("GITHUB_REPO") or DEFAULT_GITHUB_REPO).strip()
+        cfg_fb = get_config().get("integrations", {}).get("github_feedback", {})
+        cfg_repo = cfg_fb.get("repo", "") if enabled is not False else ""
+        self.enabled = cfg_fb.get("enabled", True) if enabled is None else bool(enabled)
+        self.repo = (repo if repo is not None else (os.getenv("GITHUB_REPO") or cfg_repo or DEFAULT_GITHUB_REPO)).strip()
         self.token = (token if token is not None else os.getenv("GITHUB_TOKEN", "")).strip()
+
+    def is_configured(self) -> bool:
+        """Returns True if GitHub feedback is enabled, has a target repo, and has auth."""
+        return bool(self.enabled and self.repo and (self.token or shutil.which("gh")))
 
     def format_issue_payload(
         self,
@@ -108,6 +121,15 @@ class GitHubTicketClient:
                 "title": str,
             }
         """
+        if not self.enabled or not self.repo:
+            return {
+                "success": False,
+                "url": None,
+                "number": None,
+                "error": "GitHub Feedback is not configured. Set GITHUB_REPO in config.json or run setup_wizard.py.",
+                "title": title.strip(),
+            }
+
         payload = self.format_issue_payload(
             category=category,
             title=title,

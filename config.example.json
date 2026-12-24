@@ -1,0 +1,61 @@
+{
+  "group_name": "5-Stack Squad",
+  "dashboard_crest": "5S",
+  "discord": {
+    "coordination_channel": "5-stackers",
+    "roster_role": "LoL Squad",
+    "guild_id": "",
+    "enable_privileged_intents": false,
+    "bot_display_name": "5-Stack Coordinator",
+    "command_prefix": "!"
+  },
+  "schedule": {
+    "timezone": "America/New_York",
+    "ranked_5s_enabled": true,
+    "ranked_5s_days": [4, 5, 6],
+    "ranked_5s_start_hour": 20,
+    "ranked_5s_end_hour": 1
+  },
+  "integrations": {
+    "riot": {
+      "region": "americas",
+      "auto_tracking_interval_minutes": 2,
+      "min_squad_size": 2
+    },
+    "github_feedback": {
+      "enabled": true,
+      "repo": ""
+    },
+    "github_pages": {
+      "enabled": false,
+      "repo": "",
+      "branch": "gh-pages",
+      "live_payload_path": "data/live_payload.json"
+    }
+  },
+  "dashboard": {
+    "local_server_enabled": false,
+    "local_server_port": 8080,
+    "default_mode": "live"
+  },
+  "flavor": {
+    "embed_title": "🎮 League of Legends 5-Stack Coordinator",
+    "bench_label": "🪑 Bench / Substitutes",
+    "squad_emoji": "⭐",
+    "join_button": "✅ Join 5-Stack",
+    "bench_button": "⏳ Sub / Bench",
+    "decline_button": "❌ Can't Make It",
+    "end_button": "🏁 End Session",
+    "cancel_button": "🛑 Cancel Session",
+    "feedback_button": "💡 Feedback",
+    "lobby_ready_banner": "🚨 **LOBBY READY! 5-PLAYER QUORUM REACHED!**",
+    "reminder_tagline": "Ready up your League clients!",
+    "synergy_min_games": 3,
+    "synergy_thread_titles": {
+      "botlane": "🏹 Synergy — Botlane (ADC + Support)",
+      "mid_jungle": "⚡ Synergy — Mid + Jungle (2v2 Core)",
+      "top_jungle": "🛡️ Synergy — Top + Jungle (Topside)",
+      "support_jungle": "✨ Synergy — Support + Jungle (Roam)"
+    }
+  }
+}

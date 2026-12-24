@@ -1,16 +1,18 @@
 """
 League of Legends 5-Stack Coordinator Discord Bot.
 Enforces:
-1. All session coordination strictly locked to text channel: #5-stackers.
+1. All session coordination strictly locked to the configured coordination text channel.
    The bot ignores and does not interact with or post to any other channel.
-2. The active roster is strictly defined by the "LOLers" role.
-   Only members with the @LOLers role can organize, RSVP, or be listed on the roster.
+2. The active roster is strictly defined by the configured roster role.
+   Only members with that role can organize, RSVP, or be listed on the roster.
 """
+from __future__ import annotations
 
 import os
 import sys
 import json
 import hashlib
+import threading
 from typing import Optional, List, Dict, Any, Tuple
 import discord
 from discord import app_commands
@@ -19,6 +21,7 @@ from datetime import datetime
 import uuid
 from dotenv import load_dotenv
 
+from config import get_config
 from schedule_checker import RankedSchedule
 from data_manager import StatsManager, is_remake_record
 from riot_api import RiotAPIClient, is_remake_match
@@ -28,39 +31,65 @@ from github_tickets import GitHubTicketClient
 load_dotenv()
 
 # --- Configuration & Channel/Role Locking ---
-COORDINATION_CHANNEL = os.getenv("COORDINATION_CHANNEL", "5-stackers")
-ROSTER_ROLE_NAME = os.getenv("ROSTER_ROLE", "LOLers")
-SERVER_TIMEZONE = os.getenv("SERVER_TIMEZONE", "America/Vancouver")
-RANKED_5S_START_HOUR = int(os.getenv("RANKED_5S_START_HOUR", "20"))
-RANKED_5S_END_HOUR = int(os.getenv("RANKED_5S_END_HOUR", "1"))
+APP_CONFIG = get_config()
+GROUP_NAME = APP_CONFIG.get("group_name") or "5-Stack Squad"
+DISCORD_CFG = APP_CONFIG.get("discord", {})
+SCHEDULE_CFG = APP_CONFIG.get("schedule", {})
+RIOT_CFG = APP_CONFIG.get("integrations", {}).get("riot", {})
+DASHBOARD_CFG = APP_CONFIG.get("dashboard", {})
+FLAVOR = APP_CONFIG.get("flavor", {})
+
+COORDINATION_CHANNEL = DISCORD_CFG.get("coordination_channel", "5-stackers")
+ROSTER_ROLE_NAME = DISCORD_CFG.get("roster_role", "LoL Squad")
+DISCORD_GUILD_ID = str(DISCORD_CFG.get("guild_id") or "").strip()
+BOT_DISPLAY_NAME = DISCORD_CFG.get("bot_display_name", "5-Stack Coordinator")
+COMMAND_PREFIX = DISCORD_CFG.get("command_prefix", "!")
+
+SERVER_TIMEZONE = SCHEDULE_CFG.get("timezone", "America/New_York")
+RANKED_5S_ENABLED = bool(SCHEDULE_CFG.get("ranked_5s_enabled", True))
+RANKED_5S_DAYS = list(SCHEDULE_CFG.get("ranked_5s_days", [4, 5, 6]))
+RANKED_5S_START_HOUR = int(SCHEDULE_CFG.get("ranked_5s_start_hour", 20))
+RANKED_5S_END_HOUR = int(SCHEDULE_CFG.get("ranked_5s_end_hour", 1))
 
 # Riot Games Developer API Setup
 RIOT_API_KEY = os.getenv("RIOT_API_KEY", "")
-RIOT_REGION = os.getenv("RIOT_REGION", "americas")
-AUTO_TRACKING_INTERVAL = int(os.getenv("AUTO_TRACKING_INTERVAL_MINUTES", "2"))
+RIOT_REGION = RIOT_CFG.get("region", "americas")
+AUTO_TRACKING_INTERVAL = int(RIOT_CFG.get("auto_tracking_interval_minutes", 2))
+MIN_SQUAD_SIZE = int(RIOT_CFG.get("min_squad_size", 2))
 riot_client = RiotAPIClient(api_key=RIOT_API_KEY, region=RIOT_REGION)
+
+_SQUAD_EMOJI = (FLAVOR.get("squad_emoji") or "").strip()
+SQUAD_PREFIX = f"{_SQUAD_EMOJI} " if _SQUAD_EMOJI else ""
+_DASHBOARD_SERVER_STARTED = False
 
 # Bot Setup
 intents = discord.Intents.default()
-if os.getenv("ENABLE_PRIVILEGED_INTENTS", "false").lower() == "true":
+if bool(DISCORD_CFG.get("enable_privileged_intents", False)):
     intents.message_content = True
     intents.members = True
-bot = commands.Bot(command_prefix="!", intents=intents)
+bot = commands.Bot(command_prefix=COMMAND_PREFIX, intents=intents)
 
 scheduler = RankedSchedule(
     timezone_str=SERVER_TIMEZONE,
     start_hour=RANKED_5S_START_HOUR,
     end_hour=RANKED_5S_END_HOUR,
+    active_days=RANKED_5S_DAYS,
+    ranked_5s_enabled=RANKED_5S_ENABLED,
 )
 stats_mgr = StatsManager()
 github_client = GitHubTicketClient()
 
 
-def has_lolers_role(user: discord.User | discord.Member) -> bool:
-    """Check if a Discord user possesses the required @LOLers role."""
+def has_roster_role(user: discord.User | discord.Member) -> bool:
+    """Check if a Discord user possesses the required roster role."""
     if not isinstance(user, discord.Member):
         return False
     return any(r.name.lower() == ROSTER_ROLE_NAME.lower() for r in user.roles)
+
+
+def has_lolers_role(user: discord.User | discord.Member) -> bool:
+    """Backward-compatible alias for `has_roster_role`."""
+    return has_roster_role(user)
 
 
 def is_allowed_coordination_channel(channel: Any) -> bool:
@@ -451,7 +480,7 @@ class RoleSelectView(discord.ui.View):
             )
             activity_line = "🚨 **5/5 Quorum Reached — Lobby Ready!**"
             thread_alert = (
-                f"🚨 **LOBBY READY! 5-PLAYER QUORUM REACHED!** ({role_mention})\n"
+                f"{FLAVOR.get('lobby_ready_banner', '🚨 **LOBBY READY! 5-PLAYER QUORUM REACHED!**')} ({role_mention})\n"
                 f"Starting 5: {players_ping}\n"
                 f"Target Queue: **{session['mode']}**\n{mode_announcement}"
             )
@@ -551,7 +580,7 @@ class SessionRSVPView(discord.ui.View):
         self.session_id = session_id
 
         self.join_btn = discord.ui.Button(
-            label="✅ Join 5-Stack",
+            label=FLAVOR.get("join_button", "✅ Join 5-Stack"),
             style=discord.ButtonStyle.green,
             custom_id=f"session:join:{session_id}",
             row=0
@@ -560,7 +589,7 @@ class SessionRSVPView(discord.ui.View):
         self.add_item(self.join_btn)
 
         self.bench_btn = discord.ui.Button(
-            label="⏳ Sub / Bench",
+            label=FLAVOR.get("bench_button", "⏳ Sub / Bench"),
             style=discord.ButtonStyle.secondary,
             custom_id=f"session:bench:{session_id}",
             row=0
@@ -569,7 +598,7 @@ class SessionRSVPView(discord.ui.View):
         self.add_item(self.bench_btn)
 
         self.decline_btn = discord.ui.Button(
-            label="❌ Can't Make It",
+            label=FLAVOR.get("decline_button", "❌ Can't Make It"),
             style=discord.ButtonStyle.secondary,
             custom_id=f"session:decline:{session_id}",
             row=0
@@ -578,7 +607,7 @@ class SessionRSVPView(discord.ui.View):
         self.add_item(self.decline_btn)
 
         self.end_btn = discord.ui.Button(
-            label="🏁 End Session",
+            label=FLAVOR.get("end_button", "🏁 End Session"),
             style=discord.ButtonStyle.secondary,
             custom_id=f"session:end:{session_id}",
             row=1
@@ -587,7 +616,7 @@ class SessionRSVPView(discord.ui.View):
         self.add_item(self.end_btn)
 
         self.cancel_btn = discord.ui.Button(
-            label="🛑 Cancel Session",
+            label=FLAVOR.get("cancel_button", "🛑 Cancel Session"),
             style=discord.ButtonStyle.danger,
             custom_id=f"session:cancel:{session_id}",
             row=1
@@ -595,14 +624,17 @@ class SessionRSVPView(discord.ui.View):
         self.cancel_btn.callback = self.cancel_callback
         self.add_item(self.cancel_btn)
 
-        self.feedback_btn = discord.ui.Button(
-            label="💡 Feedback",
-            style=discord.ButtonStyle.secondary,
-            custom_id=f"session:feedback:{session_id}",
-            row=1
-        )
-        self.feedback_btn.callback = self.feedback_callback
-        self.add_item(self.feedback_btn)
+        if github_client.is_configured():
+            self.feedback_btn = discord.ui.Button(
+                label=FLAVOR.get("feedback_button", "💡 Feedback"),
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"session:feedback:{session_id}",
+                row=1
+            )
+            self.feedback_btn.callback = self.feedback_callback
+            self.add_item(self.feedback_btn)
+        else:
+            self.feedback_btn = None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_channel_restriction(interaction)
@@ -737,7 +769,7 @@ def build_session_embed(session: dict, guild: discord.Guild = None) -> discord.E
     thread_line = f"**Session Thread**: <#{session['thread_id']}>\n" if session.get("thread_id") else ""
 
     embed = discord.Embed(
-        title="🎮 League of Legends 5-Stack Coordinator",
+        title=FLAVOR.get("embed_title", "🎮 League of Legends 5-Stack Coordinator"),
         description=f"{status_badge}\n\n"
                     f"**Session ID**: `{session.get('session_id')}`\n"
                     f"**Organizer**: **{creator_name}**\n"
@@ -754,7 +786,8 @@ def build_session_embed(session: dict, guild: discord.Guild = None) -> discord.E
 
     # Bench / Overflow
     bench_text = "\n".join([f"• **{p['name']}** ({p['role_pref']})" for p in bench]) or "*Empty*"
-    embed.add_field(name=f"Sitting in the cuck chair 🪑 ({len(bench)})", value=bench_text, inline=True)
+    bench_label = FLAVOR.get("bench_label", "🪑 Bench / Substitutes")
+    embed.add_field(name=f"{bench_label} ({len(bench)})", value=bench_text, inline=True)
 
     # Unavailable
     declined_text = ", ".join(declined) or "*None*"
@@ -797,31 +830,32 @@ def build_session_embed(session: dict, guild: discord.Guild = None) -> discord.E
 
 # --- Living Synergy Threads Engine ---
 
+_SYNERGY_THREAD_TITLES = FLAVOR.get("synergy_thread_titles", {})
 SYNERGY_OPTIONS: Dict[str, Dict[str, str]] = {
     "botlane": {
         "title": "🏹 Botlane (ADC + Support)",
-        "thread_name": "🏹 Synergy — Botlane (ADC + Support)",
+        "thread_name": _SYNERGY_THREAD_TITLES.get("botlane", "🏹 Synergy — Botlane (ADC + Support)"),
         "method": "get_botlane_synergies",
     },
     "mid_jungle": {
         "title": "⚡ Mid + Jungle (2v2 Core)",
-        "thread_name": "⚡ Synergy — Mid + Jungle (2v2 Core)",
+        "thread_name": _SYNERGY_THREAD_TITLES.get("mid_jungle", "⚡ Synergy — Mid + Jungle (2v2 Core)"),
         "method": "get_mid_jungle_synergies",
     },
     "top_jungle": {
         "title": "🛡️ Top + Jungle (Topside Synergy)",
-        "thread_name": "🛡️ Synergy — Top + Jungle (Topside)",
+        "thread_name": _SYNERGY_THREAD_TITLES.get("top_jungle", "🛡️ Synergy — Top + Jungle (Topside)"),
         "method": "get_top_jungle_synergies",
     },
     "support_jungle": {
         "title": "✨ Support + Jungle (Roam & Objectives)",
-        "thread_name": "✨ Synergy — Support + Jungle (Roam)",
+        "thread_name": _SYNERGY_THREAD_TITLES.get("support_jungle", "✨ Synergy — Support + Jungle (Roam)"),
         "method": "get_support_jungle_synergies",
     },
 }
 
 
-MIN_SYNERGY_GAMES = 3
+MIN_SYNERGY_GAMES = int(FLAVOR.get("synergy_min_games", 3))
 
 
 def build_synergy_embed(pair_key: str, is_living_thread: bool = False) -> discord.Embed:
@@ -1007,7 +1041,7 @@ async def session_cmd(interaction: discord.Interaction, time_window: str):
                 f"❌ **Missing Channel Access in #{COORDINATION_CHANNEL}** (Discord error {e.code}):\n"
                 f"The bot does not have permission to view or post in **#{COORDINATION_CHANNEL}**.\n\n"
                 f"**How to fix** (Discord Server Settings):\n"
-                f"1. In Discord, assign the **`@{ROSTER_ROLE_NAME}`** role to **`5 Stacker LoL`** (or go to **#{COORDINATION_CHANNEL}** ⚙️ ➔ **Permissions** and add **`5 Stacker LoL`**).\n"
+                f"1. In Discord, assign the **`@{ROSTER_ROLE_NAME}`** role to **`{BOT_DISPLAY_NAME}`** (or go to **#{COORDINATION_CHANNEL}** ⚙️ ➔ **Permissions** and add **`{BOT_DISPLAY_NAME}`**).\n"
                 f"2. Ensure **View Channel**, **Send Messages**, **Embed Links**, and **Manage Messages** are enabled.",
                 ephemeral=True
             )
@@ -1200,7 +1234,7 @@ async def sessions_cmd(interaction: discord.Interaction, public: bool = False):
         return
 
     embed = discord.Embed(
-        title="📋 5-Stack Sessions Overview",
+        title=f"📋 {GROUP_NAME} Sessions Overview",
         description=f"Showing all active and recent sessions in **#{COORDINATION_CHANNEL}**.",
         color=0x3B82F6
     )
@@ -1255,9 +1289,7 @@ async def queue_check_cmd(interaction: discord.Interaction, public: bool = False
     next_window_str = f"<t:{nw_ts}:F> (<t:{nw_ts}:R>)" if nw_ts else info["next_window_start"]
     embed.add_field(name="Next Ranked 5s Window", value=next_window_str, inline=True)
 
-    embed.set_footer(text=f"Ranked 5s runs Fri-Sun 8PM-1AM. Ranked Flex is 24/7 • #{COORDINATION_CHANNEL}")
-    await interaction.response.send_message(embed=embed, ephemeral=not public)
-    embed.set_footer(text=f"Ranked 5s runs Fri-Sun 8PM-1AM. Ranked Flex is 24/7 • #{COORDINATION_CHANNEL}")
+    embed.set_footer(text=f"{scheduler.format_schedule_summary()} • #{COORDINATION_CHANNEL}")
     await interaction.response.send_message(embed=embed, ephemeral=not public)
 
 
@@ -1348,6 +1380,12 @@ async def feedback_cmd(
     interaction: discord.Interaction,
     category: Optional[app_commands.Choice[str]] = None,
 ):
+    if not github_client.is_configured():
+        await interaction.response.send_message(
+            "ℹ️ Feedback tickets are disabled because no GitHub repository is configured for this bot instance.",
+            ephemeral=True,
+        )
+        return
     if not has_lolers_role(interaction.user):
         await interaction.response.send_message(
             f"⛔ Only members with the **@{ROSTER_ROLE_NAME}** role can submit bot feedback tickets.",
@@ -1486,7 +1524,7 @@ def build_match_recap_embed(record: dict) -> discord.Embed:
         for role in ["Top", "Jungle", "Mid", "Bot", "Support"]:
             pinfo = lineup.get(role)
             if pinfo:
-                star = "🐒 " if pinfo.get("is_squad") else ""
+                star = SQUAD_PREFIX if pinfo.get("is_squad") else ""
                 lineup_rows.append(
                     f"{star}**{role}**: **{pinfo['player']}** ({pinfo['champion']} `{pinfo['kills']}/{pinfo['deaths']}/{pinfo['assists']}`)"
                 )
@@ -1514,7 +1552,7 @@ def build_match_recap_embed(record: dict) -> discord.Embed:
         pinfo = lineup.get(role)
         if pinfo:
             is_squad = bool(pinfo.get("is_squad"))
-            star = "🐒 " if is_squad else ""
+            star = SQUAD_PREFIX if is_squad else ""
             rating_badge = (
                 f" • `{pinfo['grade']} ({pinfo['rating']})`"
                 if pinfo.get("rating") is not None and pinfo.get("grade")
@@ -1823,14 +1861,14 @@ async def check_and_sync_recent_matches(guild: discord.Guild = None) -> list:
                 participants = (match_data.get("info") or {}).get("participants") or []
                 t100 = sum(1 for p in participants if p.get("teamId") == 100 and p.get("puuid") in linked)
                 t200 = sum(1 for p in participants if p.get("teamId") == 200 and p.get("puuid") in linked)
-                if max(t100, t200) >= 2:
+                if max(t100, t200) >= MIN_SQUAD_SIZE:
                     timeline_data = await riot_client.get_match_timeline(mid)
 
-            # Parse squad match (minimum 2 squad members together, up to full 5-stack)
+            # Parse squad match (minimum configured squad members together, up to full 5-stack)
             record = riot_client.parse_squad_match(
                 match_data,
                 linked,
-                min_squad_size=2,
+                min_squad_size=MIN_SQUAD_SIZE,
                 timeline_data=timeline_data,
             )
             if record:
@@ -2177,7 +2215,7 @@ async def session_reminder_task():
                 activity_entry="⏰ **15-minute countdown reminder sent**",
                 thread_content=(
                     f"⏰ **15-MINUTE COUNTDOWN ALERT!** ({ping_str})\n"
-                    f"The 5-stack session for {format_session_time(s, 'short')} starts in 15 minutes! Ready up your League clients!"
+                    f"The 5-stack session for {format_session_time(s, 'short')} starts in 15 minutes! {FLAVOR.get('reminder_tagline', 'Ready up your League clients!')}"
                 ),
                 guild=guild,
             )
@@ -2392,11 +2430,22 @@ async def on_ready():
         print(f"Warning: Could not synchronize living synergy threads: {e}")
 
     try:
-        from export_dashboard import generate_dashboard
+        from export_dashboard import generate_dashboard, serve_dashboard
         dash_path = generate_dashboard(stats_mgr=stats_mgr)
         print(f"Static web dashboard synchronized: {dash_path}")
+        global _DASHBOARD_SERVER_STARTED
+        if DASHBOARD_CFG.get("local_server_enabled") and not _DASHBOARD_SERVER_STARTED:
+            port = int(DASHBOARD_CFG.get("local_server_port", 8080))
+            t = threading.Thread(
+                target=serve_dashboard,
+                kwargs={"output_path": dash_path, "port": port},
+                daemon=True,
+            )
+            t.start()
+            _DASHBOARD_SERVER_STARTED = True
+            print(f"Built-in dashboard web server started on http://0.0.0.0:{port}")
     except Exception as e:
-        print(f"Warning: Could not generate static web dashboard: {e}")
+        print(f"Warning: Could not generate or serve static web dashboard: {e}")
 
     await trigger_match_dashboard_sync()
 
@@ -2423,10 +2472,17 @@ async def on_ready():
                     changes.append(f"removed: {', '.join('/' + c for c in cmd_diff['removed'])}")
                 print(f"Slash command changes detected ({'; '.join(changes)}) — re-registering with Discord...")
 
-            synced = await bot.tree.sync()
+            if DISCORD_GUILD_ID.isdigit():
+                guild_obj = discord.Object(id=int(DISCORD_GUILD_ID))
+                bot.tree.copy_global_to(guild=guild_obj)
+                synced = await bot.tree.sync(guild=guild_obj)
+                sync_scope = f"guild {DISCORD_GUILD_ID}"
+            else:
+                synced = await bot.tree.sync()
+                sync_scope = "global"
             save_slash_command_state(cmd_diff["payloads"], cmd_diff["current_hash"])
             os.environ.pop("FORCE_COMMAND_SYNC", None)
-            print(f"Synced {len(synced)} application commands (schema hash: {cmd_diff['current_hash'][:8]}).")
+            print(f"Synced {len(synced)} application commands ({sync_scope}, schema hash: {cmd_diff['current_hash'][:8]}).")
         except Exception as e:
             print(f"Failed to sync commands: {e}")
     else:

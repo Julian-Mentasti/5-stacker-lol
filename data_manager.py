@@ -4,10 +4,13 @@ Stores player profiles, active sessions, and match records.
 Calculates duo synergy stats (specifically Bot + Support synergy), team chemistry, and player win rates.
 """
 
+from __future__ import annotations
+
 import json
 import os
 from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime
+from config import get_config
 from rating_engine import (
     evaluate_match_lineup_and_mvp,
     score_player_in_match,
@@ -18,7 +21,7 @@ from rating_engine import (
 )
 
 DEFAULT_DATA_PATH = "data/league_stats.json"
-DEFAULT_GROUP_NAME = "5 Stackers"
+DEFAULT_GROUP_NAME = get_config().get("group_name") or "5-Stack Squad"
 LEGACY_DEMO_GROUP_NAME = "The Summoner's Ten"
 LEGACY_DEMO_MEMBER_SIGNATURES = frozenset({
     ("João", "Joao#1234"),
@@ -127,15 +130,21 @@ class StatsManager:
         if os.path.exists(self.filepath):
             try:
                 with open(self.filepath, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    loaded = json.load(f)
+                # Seamless migration from legacy `lolers_roster` -> `squad_roster`
+                if isinstance(loaded, dict) and loaded.get("lolers_roster") and not loaded.get("squad_roster"):
+                    loaded["squad_roster"] = list(loaded["lolers_roster"])
+                return loaded
             except Exception:
                 pass
         return self._default_initial_state()
 
     def _default_initial_state(self) -> dict:
+        group_name = get_config().get("group_name") or DEFAULT_GROUP_NAME
         return {
-            "group_name": DEFAULT_GROUP_NAME,
+            "group_name": group_name,
             "members": [],
+            "squad_roster": [],
             "active_sessions": {},
             "match_history": [],
             "synergy_threads": {},
@@ -145,9 +154,10 @@ class StatsManager:
     def get_referenced_player_names(self) -> set:
         """Returns lowercase names of players referenced in linked accounts, sessions, roster, or match history."""
         names = set()
-        for n in self.data.get("lolers_roster", []):
-            if isinstance(n, str) and n.strip():
-                names.add(n.strip().lower())
+        for roster_key in ("squad_roster", "lolers_roster"):
+            for n in self.data.get(roster_key, []):
+                if isinstance(n, str) and n.strip():
+                    names.add(n.strip().lower())
         for info in self.data.get("linked_players", {}).values():
             if isinstance(info, dict):
                 for k in ("name", "discord_name"):
@@ -684,26 +694,31 @@ class StatsManager:
 
         return accounts
 
-    def set_lolers_roster(self, member_names: List[str]) -> None:
+    def set_squad_roster(self, member_names: List[str]) -> None:
         """
-        Records the live Discord server's @LOLers role member display names/usernames
-        so synergy and leaderboard calculations strictly filter to @LOLers members.
+        Records the live Discord server's roster role member display names/usernames
+        so synergy and leaderboard calculations strictly filter to squad members.
         """
         cleaned = sorted({n.strip() for n in member_names if n and n.strip()})
-        self.data["lolers_roster"] = cleaned
+        self.data["squad_roster"] = cleaned
         self.save()
 
-    def get_valid_lolers_names(self) -> set:
+    def set_lolers_roster(self, member_names: List[str]) -> None:
+        """Backward-compatible alias for `set_squad_roster`."""
+        self.set_squad_roster(member_names)
+
+    def get_valid_squad_names(self) -> set:
         """
-        Returns the lowercase set of known @LOLers member names:
-        - Live @LOLers role members synced from Discord (`lolers_roster`)
-        - Verified @LOLers members who linked Riot accounts (`linked_players`)
+        Returns the lowercase set of known squad member names:
+        - Live roster role members synced from Discord (`squad_roster`, or legacy `lolers_roster`)
+        - Verified squad members who linked Riot accounts (`linked_players`)
         - Configured group members (`members`)
         """
         names = set()
-        for n in self.data.get("lolers_roster", []):
-            if n:
-                names.add(n.lower())
+        for roster_key in ("squad_roster", "lolers_roster"):
+            for n in self.data.get(roster_key, []):
+                if n:
+                    names.add(n.lower())
         for info in self.data.get("linked_players", {}).values():
             if info.get("name"):
                 names.add(info["name"].lower())
@@ -713,6 +728,10 @@ class StatsManager:
             if m.get("name"):
                 names.add(m["name"].lower())
         return names
+
+    def get_valid_lolers_names(self) -> set:
+        """Backward-compatible alias for `get_valid_squad_names`."""
+        return self.get_valid_squad_names()
 
     def reconcile_linked_players_with_details(self) -> List[str]:
         """
@@ -831,14 +850,14 @@ class StatsManager:
             return []
         return list(self.data.get("match_recap_messages", {}).get(match_id, []))
 
-    def is_lolers_member_entry(
+    def is_squad_member_entry(
         self,
         pdata: dict,
         match: Optional[dict] = None,
         allowed_names: Optional[set] = None,
     ) -> bool:
         """
-        Returns True only if a match lineup participant is a verified @LOLers member.
+        Returns True only if a match lineup participant is a verified squad member.
         Excludes random matchmade players (`is_squad == False`).
         """
         if not isinstance(pdata, dict):
@@ -847,7 +866,7 @@ class StatsManager:
         if not name:
             return False
 
-        # Auto-tracked Riot matches explicitly mark non-LOLers randoms with is_squad=False
+        # Auto-tracked Riot matches explicitly mark non-squad randoms with is_squad=False
         if "is_squad" in pdata and not pdata.get("is_squad"):
             return False
 
@@ -859,12 +878,21 @@ class StatsManager:
         if allowed_names is not None:
             return name.lower() in allowed_names
 
-        valid_names = self.get_valid_lolers_names()
+        valid_names = self.get_valid_squad_names()
         if valid_names and "is_squad" not in pdata:
             # For manually logged matches, allow if in valid_names or if not a raw RiotID stranger
             return name.lower() in valid_names or "#" not in name
 
         return True if pdata.get("is_squad", True) else False
+
+    def is_lolers_member_entry(
+        self,
+        pdata: dict,
+        match: Optional[dict] = None,
+        allowed_names: Optional[set] = None,
+    ) -> bool:
+        """Backward-compatible alias for `is_squad_member_entry`."""
+        return self.is_squad_member_entry(pdata, match=match, allowed_names=allowed_names)
 
     def get_linked_puuids(self) -> Dict[str, dict]:
         """

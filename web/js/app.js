@@ -79,8 +79,8 @@ function setDatasetMode(mode) {
     if (datasetMode === 'demo') {
       banner.style.display = 'flex';
       bannerText.textContent = RAW_BUNDLE.has_live_matches
-        ? 'Viewing rich portfolio Demo Preview data. Click "View Live Server Data" to inspect actual synced squad records.'
-        : 'Viewing portfolio Demo Preview data (live server currently has 0 synced matches). Explore all charts, Squad Builder, and leaderboards below.';
+        ? 'Viewing sample Demo Preview data. Click "View Live Server Data" to inspect actual synced squad records.'
+        : 'Viewing sample Demo Preview data (live server currently has 0 synced matches). Explore all charts, Squad Builder, and leaderboards below.';
       bannerBtn.textContent = 'View Live Server Data';
       bannerBtn.onclick = () => setDatasetMode('live');
     } else if (!RAW_BUNDLE.has_live_matches) {
@@ -94,10 +94,19 @@ function setDatasetMode(mode) {
   }
 
   const data = getActiveData();
+  const branding = RAW_BUNDLE.branding || {};
   const groupEl = document.getElementById('header-group-name');
   if (groupEl) {
-    groupEl.textContent = data.group_name || '5 Stackers';
+    groupEl.textContent = branding.group_name || data.group_name || '5-Stack Squad';
   }
+  const crestEl = document.getElementById('header-crest');
+  if (crestEl && branding.crest) {
+    crestEl.textContent = branding.crest;
+  }
+  const roleLabel = branding.roster_role ? `@${branding.roster_role}` : '@LoL Squad';
+  document.querySelectorAll('[data-roster-role]').forEach(el => {
+    el.textContent = roleLabel;
+  });
 
   const playerSelect = document.getElementById('filter-player');
   if (playerSelect) {
@@ -275,10 +284,24 @@ async function initDashboard() {
     updatedEl.textContent = RAW_BUNDLE.generated_at ? `Synced ${RAW_BUNDLE.generated_at}` : 'Ready';
   }
 
-  // Default to 'demo' unless '?mode=live' is explicitly passed
+  // Hide GitHub feedback button/section if no repository is configured
+  const hasRepo = Boolean((RAW_BUNDLE.github_repo || '').trim());
+  const fbBtn = document.getElementById('header-feedback-btn');
+  const fbSection = document.getElementById('feedback-anchor');
+  if (fbBtn) fbBtn.style.display = hasRepo ? '' : 'none';
+  if (fbSection) fbSection.style.display = hasRepo ? '' : 'none';
+
+  // Default to 'live' when live data exists (or explicitly requested), otherwise fall back to 'demo'
   const params = new URLSearchParams(window.location.search);
   const requestedMode = (params.get('mode') || '').toLowerCase();
-  datasetMode = requestedMode === 'live' ? 'live' : 'demo';
+  const cfgDefault = (RAW_BUNDLE.branding?.default_mode || 'live').toLowerCase();
+  if (requestedMode === 'live' || requestedMode === 'demo') {
+    datasetMode = requestedMode;
+  } else if (cfgDefault === 'live' && RAW_BUNDLE.has_live_matches) {
+    datasetMode = 'live';
+  } else {
+    datasetMode = 'demo';
+  }
 
   const requestedTab = (params.get('tab') || '').toLowerCase();
   if (VALID_TABS.has(requestedTab)) {
