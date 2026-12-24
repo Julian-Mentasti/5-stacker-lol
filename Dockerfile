@@ -11,7 +11,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy source code and web dashboard assets into image (fallback if volumes aren't mounted)
-COPY config.py bot.py data_manager.py rating_engine.py riot_api.py schedule_checker.py github_tickets.py export_dashboard.py setup_wizard.py ./
+COPY config.py telemetry.py bot.py data_manager.py rating_engine.py riot_api.py schedule_checker.py github_tickets.py export_dashboard.py setup_wizard.py ./
 COPY web ./web
 
 # Create data directory mount point

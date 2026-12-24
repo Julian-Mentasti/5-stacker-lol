@@ -14,6 +14,7 @@ services:
       - ./web:/app/web
       # Live code mounts (instant updates without Docker rebuilds)
       - ./config.py:/app/config.py:ro
+      - ./telemetry.py:/app/telemetry.py:ro
       - ./bot.py:/app/bot.py:ro
       - ./data_manager.py:/app/data_manager.py:ro
       - ./rating_engine.py:/app/rating_engine.py:ro

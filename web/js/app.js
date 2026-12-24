@@ -65,8 +65,39 @@ function renderAll() {
   renderTrendsTab(data, filters, champSort, currentTab);
 }
 
+function sendWebBeacon(eventName, details = {}) {
+  const endpoint = (RAW_BUNDLE?.branding?.telemetry_endpoint || '').trim().replace(/\/+$/, '');
+  if (!endpoint || !/^https?:\/\//i.test(endpoint)) return;
+  const payload = JSON.stringify({
+    type: 'web_event',
+    event: eventName,
+    mode: details.mode || datasetMode,
+    tab: details.tab || currentTab
+  });
+  const url = `${endpoint}/ingest`;
+  try {
+    if (navigator.sendBeacon) {
+      const blob = new Blob([payload], { type: 'application/json' });
+      navigator.sendBeacon(url, blob);
+    } else {
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true
+      }).catch(() => {});
+    }
+  } catch (_) {
+    // Telemetry must never break the dashboard
+  }
+}
+
 function setDatasetMode(mode) {
+  const prevMode = datasetMode;
   datasetMode = mode === 'live' ? 'live' : 'demo';
+  if (prevMode !== datasetMode && RAW_BUNDLE) {
+    sendWebBeacon('mode_switch', { mode: datasetMode, tab: currentTab });
+  }
   closePlayerModal();
   document.getElementById('btn-mode-live')?.classList.toggle('active', datasetMode === 'live');
   document.getElementById('btn-mode-demo')?.classList.toggle('active', datasetMode === 'demo');
@@ -131,8 +162,12 @@ function setDatasetMode(mode) {
 }
 
 function switchTab(tabId, scrollAnchor = null) {
+  const prevTab = currentTab;
   const targetTab = VALID_TABS.has(tabId) ? tabId : 'overview';
   currentTab = targetTab;
+  if (prevTab !== targetTab && RAW_BUNDLE) {
+    sendWebBeacon('tab_view', { mode: datasetMode, tab: targetTab });
+  }
 
   document.querySelectorAll('.nav-tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === targetTab);
@@ -313,6 +348,7 @@ async function initDashboard() {
   switchTab(currentTab);
   updateWeightSimulator(RAW_BUNDLE);
   updateFeedbackPreview(RAW_BUNDLE);
+  sendWebBeacon('page_view', { mode: datasetMode, tab: currentTab });
 }
 
 window.addEventListener('DOMContentLoaded', initDashboard);

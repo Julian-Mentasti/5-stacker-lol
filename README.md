@@ -40,6 +40,11 @@ Re-run `python3 setup_wizard.py` anytime to edit settings — saved secrets in `
    ```
 3. Optional NAS guide: see [DEPLOYMENT_SYNOLOGY.md](DEPLOYMENT_SYNOLOGY.md) for Synology Container Manager setup.
 
+### Privacy & Optional Anonymous Telemetry
+- Usage telemetry is **strictly opt-in (`telemetry.enabled: false` by default)**.
+- Local aggregate counts are saved to `data/usage_stats.json` (gitignored). When you explicitly opt in and set a collector URL in `setup_wizard.py`, the bot sends periodic anonymous heartbeats (command counts, error class names, feature flags, coarse roster size bucket, session/match totals — zero Discord IDs, names, Riot IDs, or IPs).
+- To deploy your own free Cloudflare Worker + D1 collector (for project analytics and live portfolio/case-study stats), see [telemetry-worker/README.md](telemetry-worker/README.md).
+
 ---
 
 ## 🔒 Server Configuration & Strict Channel Lock

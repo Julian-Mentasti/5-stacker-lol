@@ -38,6 +38,12 @@
     "local_server_port": 8080,
     "default_mode": "live"
   },
+  "telemetry": {
+    "enabled": false,
+    "endpoint": "",
+    "web_analytics_enabled": false,
+    "heartbeat_interval_hours": 24
+  },
   "flavor": {
     "embed_title": "🎮 League of Legends 5-Stack Coordinator",
     "bench_label": "🪑 Bench / Substitutes",

@@ -263,6 +263,12 @@ def save_wizard_submission(
     dash_cfg["local_server_enabled"] = bool(dash_cfg.get("local_server_enabled", False))
     dash_cfg["local_server_port"] = max(1024, min(65535, int(dash_cfg.get("local_server_port", 8080))))
 
+    tel_cfg = merged_cfg["telemetry"]
+    tel_cfg["enabled"] = bool(tel_cfg.get("enabled", False))
+    tel_cfg["web_analytics_enabled"] = bool(tel_cfg.get("web_analytics_enabled", False))
+    tel_cfg["endpoint"] = str(tel_cfg.get("endpoint", "")).strip().rstrip("/")
+    tel_cfg["heartbeat_interval_hours"] = max(1, int(tel_cfg.get("heartbeat_interval_hours", 24)))
+
     saved_cfg_path = save_config(merged_cfg, path=config_path)
 
     secrets_in = payload.get("secrets") or {}
@@ -681,6 +687,48 @@ WIZARD_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
 
+      <hr class="section-divider" />
+      <h3 style="margin:6px 0 8px; color:var(--cyan); font-size:0.96rem;">Anonymous Usage Telemetry (Optional / Opt-In)</h3>
+      <p class="hint" style="margin-bottom:8px;">Off by default. When enabled, sends only anonymous aggregate counts (no Discord IDs, names, Riot IDs, or IPs).</p>
+      <label class="check-row">
+        <input type="checkbox" id="telemetry_enabled" onchange="toggleTelemetryDetails()" />
+        <span>Share anonymous usage stats to help improve the project</span>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="web_analytics_enabled" />
+        <span>Include anonymous web dashboard page views (demo vs. live mode &amp; tab usage)</span>
+      </label>
+      <div class="field" id="telemetry-endpoint-row" style="display:none;">
+        <label for="telemetry_endpoint">Telemetry Collector URL (Cloudflare Worker)</label>
+        <input type="text" id="telemetry_endpoint" placeholder="https://5-stacker-telemetry.<your-subdomain>.workers.dev" />
+      </div>
+      <details class="guide-box" style="margin-top:8px;">
+        <summary style="cursor:pointer; font-weight:600; color:var(--gold-bright);">Preview Exact Anonymous Payload</summary>
+        <p style="margin:8px 0 6px; color:var(--muted);">Never collected: Discord server/channel/user IDs, player names, Riot IDs, PUUIDs, IP addresses, or error messages.</p>
+        <pre class="summary" style="margin:0; max-height:200px;">{
+  "type": "bot_heartbeat",
+  "schema_version": 1,
+  "install_id": "&lt;random-uuid4&gt;",
+  "app_version": "1.0.0",
+  "totals": {
+    "sessions_total": 12,
+    "matches_total": 45,
+    "roster_size_bucket": "6-10"
+  },
+  "features": {
+    "riot_api": true,
+    "github_pages": false,
+    "github_feedback": false,
+    "local_dashboard_server": true,
+    "ranked_5s_enabled": true,
+    "custom_flavor": false
+  },
+  "commands": { "session": 12, "synergy": 8 },
+  "errors": { "Forbidden": 1 },
+  "events": { "sessions_created": 12, "matches_tracked": 45 }
+}</pre>
+      </details>
+
       <div class="nav-footer">
         <button class="btn" onclick="goStep(2)">← Back</button>
         <button class="btn btn-primary" onclick="goStep(4)">Next: Flavor &amp; Labels →</button>
@@ -810,6 +858,11 @@ WIZARD_HTML = r"""<!DOCTYPE html>
       document.getElementById('gh-pages-guide').style.display = on ? 'block' : 'none';
     }
 
+    function toggleTelemetryDetails() {
+      const on = document.getElementById('telemetry_enabled').checked;
+      document.getElementById('telemetry-endpoint-row').style.display = on ? 'block' : 'none';
+    }
+
     document.getElementById('dashboard_crest').addEventListener('input', e => {
       document.getElementById('preview-crest').textContent = (e.target.value || '5S').toUpperCase();
     });
@@ -857,6 +910,12 @@ WIZARD_HTML = r"""<!DOCTYPE html>
             local_server_enabled: document.getElementById('local_server_enabled').checked,
             local_server_port: Number(document.getElementById('local_server_port').value || 8080),
             default_mode: 'live'
+          },
+          telemetry: {
+            enabled: document.getElementById('telemetry_enabled').checked,
+            web_analytics_enabled: document.getElementById('web_analytics_enabled').checked,
+            endpoint: document.getElementById('telemetry_endpoint').value.trim().replace(/\/+$/, ''),
+            heartbeat_interval_hours: 24
           },
           flavor: {
             embed_title: document.getElementById('fl_embed_title').value,
@@ -976,6 +1035,12 @@ WIZARD_HTML = r"""<!DOCTYPE html>
       document.getElementById('gh_feedback_enabled').checked = Boolean(c.integrations.github_feedback.enabled);
       document.getElementById('github_repo').value = c.integrations.github_pages.repo || c.integrations.github_feedback.repo || '';
       toggleGhGuide();
+
+      const tel = c.telemetry || {};
+      document.getElementById('telemetry_enabled').checked = Boolean(tel.enabled);
+      document.getElementById('web_analytics_enabled').checked = Boolean(tel.web_analytics_enabled);
+      document.getElementById('telemetry_endpoint').value = tel.endpoint || '';
+      toggleTelemetryDetails();
 
       const fl = c.flavor;
       document.getElementById('fl_embed_title').value = fl.embed_title || '';
