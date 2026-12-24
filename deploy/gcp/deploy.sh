@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# Interactive 1-Click GCP Always-Free Deployment for 5-Stack Coordinator.
+# Provisions a Compute Engine e2-micro VM (30GB pd-standard disk) with Docker Compose
+# and stores Discord/Riot/GitHub secrets in GCP Secret Manager.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Defaults tuned for Google Cloud's Always Free tier:
+# 1 e2-micro instance + 30 GB standard persistent disk in us-central1, us-west1, or us-east1.
+DEFAULT_ZONE="us-central1-a"
+DEFAULT_VM_NAME="five-stacker-lol"
+DEFAULT_REPO_URL="https://github.com/jgdclima/5-stacker-lol.git"
+DEFAULT_BRANCH="main"
+SERVICE_ACCOUNT_ID="five-stacker-bot"
+
+SECRET_DISCORD="five-stacker-discord-token"
+SECRET_RIOT="five-stacker-riot-key"
+SECRET_GITHUB="five-stacker-github-token"
+
+echo "================================================================"
+echo "  5-Stack Coordinator — GCP Always-Free 1-Click Deployment"
+echo "================================================================"
+echo ""
+
+if ! command -v gcloud >/dev/null 2>&1; then
+  echo "Error: gcloud CLI not found. Run this script inside Google Cloud Shell or install Google Cloud SDK."
+  exit 1
+fi
+
+# 1. Resolve GCP project
+PROJECT_ID="${GOOGLE_CLOUD_PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}"
+if [[ -z "$PROJECT_ID" || "$PROJECT_ID" == "(unset)" ]]; then
+  read -rp "GCP Project ID: " PROJECT_ID
+else
+  read -rp "GCP Project ID [${PROJECT_ID}]: " INPUT_PROJECT
+  PROJECT_ID="${INPUT_PROJECT:-$PROJECT_ID}"
+fi
+
+if [[ -z "$PROJECT_ID" ]]; then
+  echo "Error: A GCP Project ID is required."
+  exit 1
+fi
+gcloud config set project "$PROJECT_ID" >/dev/null
+
+# 2. Pick Always-Free zone & VM name
+echo ""
+echo "Always-Free eligible regions: us-central1 (e.g. us-central1-a), us-west1 (us-west1-b), us-east1 (us-east1-b)"
+read -rp "Compute Engine Zone [${DEFAULT_ZONE}]: " ZONE
+ZONE="${ZONE:-$DEFAULT_ZONE}"
+
+case "$ZONE" in
+  us-central1-*|us-west1-*|us-east1-*) ;;
+  *)
+    echo "Warning: '$ZONE' is outside Google Cloud's Always-Free e2-micro regions (us-central1, us-west1, us-east1) and may incur charges."
+    ;;
+esac
+
+read -rp "VM Instance Name [${DEFAULT_VM_NAME}]: " VM_NAME
+VM_NAME="${VM_NAME:-$DEFAULT_VM_NAME}"
+
+read -rp "Git Repository URL [${DEFAULT_REPO_URL}]: " REPO_URL
+REPO_URL="${REPO_URL:-$DEFAULT_REPO_URL}"
+
+read -rp "Git Branch [${DEFAULT_BRANCH}]: " GIT_BRANCH
+GIT_BRANCH="${GIT_BRANCH:-$DEFAULT_BRANCH}"
+
+# 3. Collect secrets securely (stored in Secret Manager, never in VM metadata)
+echo ""
+echo "--- Secrets (stored in GCP Secret Manager) ---"
+read -rsp "Discord Bot Token (required): " DISCORD_BOT_TOKEN
+echo ""
+if [[ -z "$DISCORD_BOT_TOKEN" ]]; then
+  echo "Error: DISCORD_BOT_TOKEN cannot be empty."
+  exit 1
+fi
+
+read -rsp "Riot API Key (optional, press Enter to skip): " RIOT_API_KEY
+echo ""
+
+read -rsp "GitHub Token for Pages/Feedback (optional, press Enter to skip): " GITHUB_TOKEN
+echo ""
+
+# 4. Collect non-secret squad settings
+echo ""
+echo "--- Squad Configuration ---"
+read -rp "Squad / Group Name [5-Stack Squad]: " GROUP_NAME
+GROUP_NAME="${GROUP_NAME:-5-Stack Squad}"
+
+read -rp "Discord Coordination Channel (without #) [5-stackers]: " COORDINATION_CHANNEL
+COORDINATION_CHANNEL="${COORDINATION_CHANNEL:-5-stackers}"
+COORDINATION_CHANNEL="${COORDINATION_CHANNEL#\#}"
+
+read -rp "Discord Roster Role (without @) [LoL Squad]: " ROSTER_ROLE
+ROSTER_ROLE="${ROSTER_ROLE:-LoL Squad}"
+ROSTER_ROLE="${ROSTER_ROLE#@}"
+
+read -rp "Server Timezone [America/New_York]: " SERVER_TIMEZONE
+SERVER_TIMEZONE="${SERVER_TIMEZONE:-America/New_York}"
+
+read -rp "Riot Routing Region (americas/europe/asia/sea) [americas]: " RIOT_REGION
+RIOT_REGION="${RIOT_REGION:-americas}"
+
+read -rp "GitHub Repo for Pages/Feedback (owner/repo, optional) []: " GITHUB_REPO
+GITHUB_REPO="${GITHUB_REPO:-}"
+
+read -rp "Expose built-in web dashboard on port 8080? (y/N) [N]: " EXPOSE_DASH
+if [[ "${EXPOSE_DASH,,}" == "y" || "${EXPOSE_DASH,,}" == "yes" ]]; then
+  DASHBOARD_LOCAL_SERVER="true"
+else
+  DASHBOARD_LOCAL_SERVER="false"
+fi
+
+# 5. Enable required GCP APIs
+echo ""
+echo "[1/5] Enabling Compute Engine and Secret Manager APIs..."
+gcloud services enable compute.googleapis.com secretmanager.googleapis.com --project="$PROJECT_ID"
+
+# 6. Create dedicated least-privilege service account
+SA_EMAIL="${SERVICE_ACCOUNT_ID}@${PROJECT_ID}.iam.gserviceaccount.com"
+echo "[2/5] Configuring least-privilege service account (${SA_EMAIL})..."
+if ! gcloud iam service-accounts describe "$SA_EMAIL" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  gcloud iam service-accounts create "$SERVICE_ACCOUNT_ID" \
+    --display-name="5-Stack Coordinator Discord Bot" \
+    --project="$PROJECT_ID"
+fi
+
+upsert_secret() {
+  local secret_name="$1"
+  local secret_value="$2"
+
+  if ! gcloud secrets describe "$secret_name" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    gcloud secrets create "$secret_name" \
+      --replication-policy="automatic" \
+      --project="$PROJECT_ID" >/dev/null
+  fi
+
+  printf '%s' "$secret_value" | gcloud secrets versions add "$secret_name" \
+    --data-file=- \
+    --project="$PROJECT_ID" >/dev/null
+
+  gcloud secrets add-iam-policy-binding "$secret_name" \
+    --member="serviceAccount:${SA_EMAIL}" \
+    --role="roles/secretmanager.secretAccessor" \
+    --project="$PROJECT_ID" >/dev/null
+}
+
+echo "[3/5] Storing secrets in GCP Secret Manager..."
+upsert_secret "$SECRET_DISCORD" "$DISCORD_BOT_TOKEN"
+if [[ -n "$RIOT_API_KEY" ]]; then
+  upsert_secret "$SECRET_RIOT" "$RIOT_API_KEY"
+fi
+if [[ -n "$GITHUB_TOKEN" ]]; then
+  upsert_secret "$SECRET_GITHUB" "$GITHUB_TOKEN"
+fi
+
+# 7. Create or update the Always-Free e2-micro VM
+# Use a custom delimiter (^@^ -> @) so commas inside squad/role names never split metadata pairs
+METADATA_ARGS="^@^repo-url=${REPO_URL}@git-branch=${GIT_BRANCH}@group-name=${GROUP_NAME}@coordination-channel=${COORDINATION_CHANNEL}@roster-role=${ROSTER_ROLE}@server-timezone=${SERVER_TIMEZONE}@riot-region=${RIOT_REGION}@github-repo=${GITHUB_REPO}@dashboard-local-server=${DASHBOARD_LOCAL_SERVER}@secret-discord=${SECRET_DISCORD}@secret-riot=${SECRET_RIOT}@secret-github=${SECRET_GITHUB}"
+
+TAGS_ARG="five-stacker-bot"
+if [[ "$DASHBOARD_LOCAL_SERVER" == "true" ]]; then
+  TAGS_ARG="five-stacker-bot,five-stacker-dashboard"
+fi
+
+echo "[4/5] Provisioning e2-micro VM '${VM_NAME}' in ${ZONE}..."
+if gcloud compute instances describe "$VM_NAME" --zone="$ZONE" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  echo "Instance '${VM_NAME}' already exists — updating metadata, tags, and startup script..."
+  gcloud compute instances add-metadata "$VM_NAME" \
+    --zone="$ZONE" \
+    --project="$PROJECT_ID" \
+    --metadata="$METADATA_ARGS" \
+    --metadata-from-file="startup-script=${SCRIPT_DIR}/vm-startup.sh"
+  if [[ "$DASHBOARD_LOCAL_SERVER" == "true" ]]; then
+    gcloud compute instances add-tags "$VM_NAME" \
+      --zone="$ZONE" \
+      --project="$PROJECT_ID" \
+      --tags="five-stacker-dashboard" >/dev/null
+  else
+    gcloud compute instances remove-tags "$VM_NAME" \
+      --zone="$ZONE" \
+      --project="$PROJECT_ID" \
+      --tags="five-stacker-dashboard" >/dev/null 2>&1 || true
+  fi
+  gcloud compute ssh "$VM_NAME" --zone="$ZONE" --project="$PROJECT_ID" \
+    --command="sudo google_metadata_script_runner startup"
+else
+  gcloud compute instances create "$VM_NAME" \
+    --zone="$ZONE" \
+    --project="$PROJECT_ID" \
+    --machine-type="e2-micro" \
+    --image-family="debian-12" \
+    --image-project="debian-cloud" \
+    --boot-disk-size="30GB" \
+    --boot-disk-type="pd-standard" \
+    --service-account="$SA_EMAIL" \
+    --scopes="https://www.googleapis.com/auth/cloud-platform" \
+    --tags="$TAGS_ARG" \
+    --metadata="$METADATA_ARGS" \
+    --metadata-from-file="startup-script=${SCRIPT_DIR}/vm-startup.sh"
+fi
+
+# 8. Optional firewall rule if local web dashboard is enabled
+if [[ "$DASHBOARD_LOCAL_SERVER" == "true" ]]; then
+  echo "[5/5] Ensuring firewall rule for port 8080 (built-in dashboard)..."
+  if ! gcloud compute firewall-rules describe allow-five-stacker-dashboard --project="$PROJECT_ID" >/dev/null 2>&1; then
+    gcloud compute firewall-rules create allow-five-stacker-dashboard \
+      --project="$PROJECT_ID" \
+      --allow="tcp:8080" \
+      --target-tags="five-stacker-dashboard" \
+      --description="Allow HTTP access to 5-Stack Coordinator built-in web dashboard"
+  fi
+else
+  echo "[5/5] Built-in dashboard disabled (zero inbound ports exposed)."
+fi
+
+EXTERNAL_IP="$(gcloud compute instances describe "$VM_NAME" --zone="$ZONE" --project="$PROJECT_ID" --format='get(networkInterfaces[0].accessConfigs[0].natIP)')"
+
+echo ""
+echo "================================================================"
+echo "  Deployment kicked off! First boot takes ~2 minutes to build."
+echo "================================================================"
+echo "  VM Name : ${VM_NAME} (${ZONE}, e2-micro)"
+echo "  IP      : ${EXTERNAL_IP:-pending}"
+if [[ "$DASHBOARD_LOCAL_SERVER" == "true" && -n "$EXTERNAL_IP" ]]; then
+  echo "  Web UI  : http://${EXTERNAL_IP}:8080"
+fi
+echo ""
+echo "Useful commands:"
+echo "  Watch startup logs : gcloud compute ssh ${VM_NAME} --zone=${ZONE} --command='sudo journalctl -u google-startup-scripts.service -f'"
+echo "  Watch bot logs     : gcloud compute ssh ${VM_NAME} --zone=${ZONE} --command='cd /opt/5-stacker-lol && sudo docker compose logs -f'"
+echo "  Update later       : ./deploy/gcp/update.sh ${VM_NAME} ${ZONE}"
+echo "  Tear down VM       : gcloud compute instances delete ${VM_NAME} --zone=${ZONE}"
