@@ -49,6 +49,22 @@ def is_summoners_rift_queue(queue_id: Optional[int]) -> bool:
     return int(queue_id) in SUMMONERS_RIFT_QUEUES
 
 
+def _is_position_in_lane(pos_role: str, x: Optional[int], y: Optional[int]) -> bool:
+    """
+    Approximate Summoner's Rift lane corridor check (map coordinates ~0..14800)
+    used to detect early cross-map roam takedowns (< 14m).
+    """
+    if x is None or y is None:
+        return True
+    if pos_role == "TOP":
+        return x < 4800 or y > 10000
+    if pos_role == "BOTTOM" or pos_role == "UTILITY":
+        return y < 4800 or x > 10000
+    if pos_role == "MIDDLE":
+        return abs(x - y) <= 2800 and 3000 <= x <= 12000 and 3000 <= y <= 12000
+    return False
+
+
 REMAKE_MAX_DURATION_SEC = 300  # 5 minutes
 
 
@@ -238,19 +254,57 @@ class RiotAPIClient:
         frame_10 = _get_frame_at_minute(10)
         frame_15 = _get_frame_at_minute(15)
 
-        def _extract_gold_cs(frame: Optional[dict], pid: int) -> Tuple[Optional[int], Optional[int]]:
-            if not frame:
-                return None, None
+        def _extract_frame_stats(frame: Optional[dict], pid: Optional[int]) -> Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]:
+            if not frame or pid is None:
+                return None, None, None, None
             pf = (frame.get("participantFrames") or {}).get(str(pid))
             if not isinstance(pf, dict):
-                return None, None
+                return None, None, None, None
             gold = pf.get("totalGold")
+            xp = pf.get("xp")
+            level = pf.get("level")
             cs = int(pf.get("minionsKilled", 0)) + int(pf.get("jungleMinionsKilled", 0))
-            return (int(gold) if gold is not None else None), cs
+            return (
+                int(gold) if gold is not None else None,
+                cs,
+                int(xp) if xp is not None else None,
+                int(level) if level is not None else None,
+            )
 
-        # Collect death timestamps per participant and elite monster kill timestamps
-        death_timestamps: Dict[int, List[int]] = {pid: [] for pid in pid_to_puuid}
-        elite_monster_timestamps: List[int] = []
+        # Precompute team gold differential per frame timestamp for comeback/deficit detection
+        frame_team_gold_diff: List[Tuple[int, int]] = []
+        for fr in frames:
+            pframes = fr.get("participantFrames") or {}
+            t100_g = 0
+            t200_g = 0
+            has_t100 = False
+            has_t200 = False
+            for pid_k, (tid, _pos) in pid_to_team_pos.items():
+                pf = pframes.get(str(pid_k))
+                if isinstance(pf, dict) and pf.get("totalGold") is not None:
+                    if tid == 100:
+                        t100_g += int(pf["totalGold"])
+                        has_t100 = True
+                    elif tid == 200:
+                        t200_g += int(pf["totalGold"])
+                        has_t200 = True
+            if has_t100 and has_t200:
+                frame_team_gold_diff.append((int(fr.get("timestamp") or 0), t100_g - t200_g))
+
+        def _team_gold_diff_at(ts: int, team_id: int) -> Optional[int]:
+            if not frame_team_gold_diff:
+                return None
+            best_ts, best_diff = min(frame_team_gold_diff, key=lambda x: abs(x[0] - ts))
+            if abs(best_ts - ts) > 90_000:
+                return None
+            return best_diff if team_id == 100 else -best_diff
+
+        # Collect death, takedown, elite monster, and building events with team ownership
+        death_events: Dict[int, List[dict]] = {pid: [] for pid in pid_to_puuid}
+        takedown_events: Dict[int, List[dict]] = {pid: [] for pid in pid_to_puuid}
+        team_kills_ts: Dict[int, List[int]] = {100: [], 200: []}
+        elite_monster_events: List[Tuple[int, Optional[int]]] = []
+        building_events: List[Tuple[int, Optional[int]]] = []
 
         for fr in frames:
             for ev in fr.get("events") or []:
@@ -258,10 +312,49 @@ class RiotAPIClient:
                 ts = int(ev.get("timestamp") or 0)
                 if ev_type == "CHAMPION_KILL":
                     victim_id = ev.get("victimId")
-                    if victim_id in death_timestamps:
-                        death_timestamps[victim_id].append(ts)
+                    killer_id = ev.get("killerId")
+                    assists_ids = ev.get("assistingParticipantIds") or []
+                    shutdown = int(ev.get("shutdownBounty") or 0)
+                    pos_xy = ev.get("position") or {}
+                    ev_x = pos_xy.get("x")
+                    ev_y = pos_xy.get("y")
+
+                    if victim_id in death_events:
+                        death_events[victim_id].append({"ts": ts, "shutdown": shutdown})
+                    if killer_id in pid_to_team_pos:
+                        ktid = pid_to_team_pos[killer_id][0]
+                        team_kills_ts[ktid].append(ts)
+                        takedown_events[killer_id].append({
+                            "ts": ts,
+                            "is_kill": True,
+                            "shutdown": shutdown,
+                            "x": ev_x,
+                            "y": ev_y,
+                        })
+                    for aid in assists_ids:
+                        if aid in takedown_events:
+                            takedown_events[aid].append({
+                                "ts": ts,
+                                "is_kill": False,
+                                "shutdown": 0,
+                                "x": ev_x,
+                                "y": ev_y,
+                            })
                 elif ev_type == "ELITE_MONSTER_KILL":
-                    elite_monster_timestamps.append(ts)
+                    ktid = ev.get("killerTeamId")
+                    if ktid is None and ev.get("killerId") in pid_to_team_pos:
+                        ktid = pid_to_team_pos[ev["killerId"]][0]
+                    elite_monster_events.append((ts, int(ktid) if ktid in (100, 200) else None))
+                elif ev_type == "BUILDING_KILL":
+                    lost_tid = ev.get("teamId")
+                    destroyer_tid = None
+                    if lost_tid == 100:
+                        destroyer_tid = 200
+                    elif lost_tid == 200:
+                        destroyer_tid = 100
+                    elif ev.get("killerId") in pid_to_team_pos:
+                        destroyer_tid = pid_to_team_pos[ev["killerId"]][0]
+                    building_events.append((ts, destroyer_tid))
 
         metrics_by_puuid: Dict[str, dict] = {}
         for pid, puuid in pid_to_puuid.items():
@@ -269,35 +362,101 @@ class RiotAPIClient:
             opp_team = 200 if team_id == 100 else 100
             opp_pid = pos_by_team.get((opp_team, pos)) if pos else None
 
-            g10, cs10 = _extract_gold_cs(frame_10, pid)
-            og10, ocs10 = _extract_gold_cs(frame_10, opp_pid) if opp_pid else (None, None)
-            g15, cs15 = _extract_gold_cs(frame_15, pid)
-            og15, ocs15 = _extract_gold_cs(frame_15, opp_pid) if opp_pid else (None, None)
+            g10, cs10, xp10, _lvl10 = _extract_frame_stats(frame_10, pid)
+            og10, ocs10, oxp10, _olvl10 = _extract_frame_stats(frame_10, opp_pid)
+            g15, cs15, xp15, lvl15 = _extract_frame_stats(frame_15, pid)
+            og15, ocs15, oxp15, olvl15 = _extract_frame_stats(frame_15, opp_pid)
 
-            deaths_ts = death_timestamps.get(pid, [])
+            p_deaths = death_events.get(pid, [])
+            p_takedowns = takedown_events.get(pid, [])
+            deaths_ts = [d["ts"] for d in p_deaths]
+
             early_deaths = sum(1 for ts in deaths_ts if ts < 14 * 60_000)
             mid_deaths = sum(1 for ts in deaths_ts if 14 * 60_000 <= ts < 25 * 60_000)
             late_deaths = sum(1 for ts in deaths_ts if ts >= 25 * 60_000)
+
             pre_obj_deaths = sum(
                 1
                 for d_ts in deaths_ts
-                if any(0 <= (m_ts - d_ts) <= 60_000 for m_ts in elite_monster_timestamps)
+                if any(
+                    0 <= (m_ts - d_ts) <= 60_000 and (m_tid is None or m_tid != team_id)
+                    for m_ts, m_tid in elite_monster_events
+                )
             )
+            pre_building_deaths = sum(
+                1
+                for d_ts in deaths_ts
+                if any(
+                    0 <= (b_ts - d_ts) <= 45_000 and b_tid == opp_team
+                    for b_ts, b_tid in building_events
+                )
+            )
+
+            ally_kill_times = team_kills_ts.get(team_id, [])
+            trade_deaths = sum(
+                1
+                for d_ts in deaths_ts
+                if (
+                    sum(1 for k_ts in ally_kill_times if abs(k_ts - d_ts) <= 20_000) >= 2
+                    or any(0 <= (m_ts - d_ts) <= 45_000 and m_tid == team_id for m_ts, m_tid in elite_monster_events)
+                )
+            )
+
+            obj_converting_takedowns = sum(
+                1
+                for td in p_takedowns
+                if (
+                    any(0 <= (m_ts - td["ts"]) <= 60_000 and m_tid == team_id for m_ts, m_tid in elite_monster_events)
+                    or any(0 <= (b_ts - td["ts"]) <= 60_000 and b_tid == team_id for b_ts, b_tid in building_events)
+                )
+            )
+
+            early_roam_takedowns = sum(
+                1
+                for td in p_takedowns
+                if td["ts"] < 14 * 60_000
+                and (
+                    pos == "JUNGLE"
+                    or (pos in ("TOP", "MIDDLE", "BOTTOM", "UTILITY") and not _is_position_in_lane(pos, td["x"], td["y"]))
+                )
+            )
+
+            deficit_takedowns = sum(
+                1
+                for td in p_takedowns
+                if (_team_gold_diff_at(td["ts"], team_id) or 0) <= -2000
+            )
+
+            shutdown_gold_earned = sum(int(td["shutdown"]) for td in p_takedowns if td["is_kill"])
+            shutdown_gold_given = sum(int(d["shutdown"]) for d in p_deaths)
 
             entry: Dict[str, object] = {
                 "early_deaths": early_deaths,
                 "mid_deaths": mid_deaths,
                 "late_deaths": late_deaths,
                 "pre_objective_deaths": pre_obj_deaths,
+                "pre_building_deaths": pre_building_deaths,
+                "trade_deaths": trade_deaths,
+                "objective_converting_takedowns": obj_converting_takedowns,
+                "early_roam_takedowns": early_roam_takedowns,
+                "deficit_takedowns": deficit_takedowns,
+                "shutdown_gold_earned": shutdown_gold_earned,
+                "shutdown_gold_given": shutdown_gold_given,
             }
             if g10 is not None and og10 is not None:
                 entry["gold_diff_10"] = g10 - og10
             if cs10 is not None and ocs10 is not None:
                 entry["cs_diff_10"] = cs10 - ocs10
+            if xp10 is not None and oxp10 is not None:
+                entry["xp_diff_10"] = xp10 - oxp10
             if g15 is not None and og15 is not None:
                 entry["gold_diff_15"] = g15 - og15
             if cs15 is not None and ocs15 is not None:
                 entry["cs_diff_15"] = cs15 - ocs15
+            if xp15 is not None and oxp15 is not None:
+                entry["xp_diff_15"] = xp15 - oxp15
+            if lvl15 is not None and olvl15 is not None:
+                entry["level_diff_15"] = lvl15 - olvl15
 
             metrics_by_puuid[puuid] = entry
 
@@ -343,17 +502,43 @@ class RiotAPIClient:
 
         # Choose the team that contains the squad
         target_squad = squad_team_100 if len(squad_team_100) >= len(squad_team_200) else squad_team_200
-        full_team = team_100 if target_squad is squad_team_100 else team_200
+        squad_team_id = 100 if target_squad is squad_team_100 else 200
+        full_team = team_100 if squad_team_id == 100 else team_200
+        enemy_team = team_200 if squad_team_id == 100 else team_100
 
         if len(target_squad) < min_squad_size:
             return None
+
+        # Index direct lane opponents by normalized Riot teamPosition
+        enemy_by_pos: Dict[str, dict] = {}
+        for ep in enemy_team:
+            epos = (ep.get("teamPosition") or "").upper()
+            if epos and epos not in enemy_by_pos:
+                enemy_by_pos[epos] = ep
+
+        # Extract team-wide objective totals from Match-v5 info.teams for relative objective share
+        team_objectives: Dict[str, int] = {}
+        for team_obj in info.get("teams") or []:
+            if int(team_obj.get("teamId") or 0) == squad_team_id:
+                objs = team_obj.get("objectives") or {}
+                team_objectives = {
+                    "dragons": int((objs.get("dragon") or {}).get("kills", 0)),
+                    "barons": int((objs.get("baron") or {}).get("kills", 0)),
+                    "heralds": int((objs.get("riftHerald") or {}).get("kills", 0)),
+                    "horde": int((objs.get("horde") or {}).get("kills", 0)),
+                    "towers": int((objs.get("tower") or {}).get("kills", 0)),
+                }
+                break
+
+        total_match_kills = sum(int(p.get("kills", 0)) for p in participants)
+        enemy_kills = sum(int(p.get("kills", 0)) for p in enemy_team)
 
         # Determine outcome (remakes are tracked separately from proper wins/losses)
         is_remake = is_remake_match(match_data)
         win = target_squad[0].get("win", False)
         result_str = "REMAKE" if is_remake else ("WIN" if win else "LOSS")
 
-        # Map players and determine roles
+        # Map players and determine roles (avoid silent overwrite in ARAM / non-role queues)
         lineup = {}
         team_kills = sum(p.get("kills", 0) for p in full_team)
         timeline_metrics = (
@@ -361,9 +546,6 @@ class RiotAPIClient:
             if timeline_data and not is_remake
             else {}
         )
-
-        mvp_candidate = None
-        highest_score = -1.0
 
         for p in full_team:
             puuid = p.get("puuid")
@@ -388,6 +570,8 @@ class RiotAPIClient:
             assists = p.get("assists", 0)
             champ = p.get("championName", "Unknown")
             damage = p.get("totalDamageDealtToChampions", 0)
+            gold_earned = p.get("goldEarned", 0)
+            vision = p.get("visionScore", 0)
             challenges = p.get("challenges") or {}
 
             heal_shield = (
@@ -399,14 +583,21 @@ class RiotAPIClient:
                 "player": player_display_name,
                 "puuid": puuid,
                 "is_squad": is_squad_member,
+                "has_riot_objective_fields": any(
+                    k in p for k in ("damageDealtToTurrets", "damageDealtToObjectives", "turretTakedowns")
+                ),
+                "has_riot_frontline_fields": any(
+                    k in p for k in ("totalDamageTaken", "damageSelfMitigated")
+                ),
                 "champion": champ,
                 "kills": kills,
                 "deaths": deaths,
                 "assists": assists,
                 "damage": damage,
                 "cs": p.get("totalMinionsKilled", 0) + p.get("neutralMinionsKilled", 0),
-                "vision": p.get("visionScore", 0),
-                "gold_earned": p.get("goldEarned", 0),
+                "vision": vision,
+                "gold_earned": gold_earned,
+                "time_spent_dead": int(p.get("totalTimeSpentDead", 0)),
                 "damage_taken": p.get("totalDamageTaken", 0),
                 "damage_mitigated": p.get("damageSelfMitigated", 0),
                 "objective_damage": p.get("damageDealtToObjectives", 0),
@@ -431,10 +622,33 @@ class RiotAPIClient:
                 "save_ally_from_death": challenges.get("saveAllyFromDeath", 0),
                 "immobilize_and_kill_with_ally": challenges.get("immobilizeAndKillWithAlly", 0),
                 "pick_kill_with_ally": challenges.get("pickKillWithAlly", 0),
+                "knock_into_team_kills": challenges.get("knockEnemyIntoTeamAndKill", 0),
                 "laning_gold_xp_advantage": challenges.get("laningPhaseGoldExpAdvantage", 0),
                 "max_cs_advantage": round(float(challenges.get("maxCsAdvantageOnLaneOpponent", 0.0)), 1),
                 "max_level_lead": challenges.get("maxLevelLeadLaneOpponent", 0),
+                "first_blood_contrib": bool(p.get("firstBloodKill") or p.get("firstBloodAssist")),
+                "first_tower_contrib": bool(p.get("firstTowerKill") or p.get("firstTowerAssist")),
+                "roam_kills_early": int(challenges.get("killsOnOtherLanesEarlyJungleAsLaner", 0)),
+                "takedowns_early": int(challenges.get("takedownsFirstXMinutes", 0)),
+                "enemy_jungle_cs": int(challenges.get("enemyJungleMonsterKills", 0)),
+                "vision_adv_lane_opp": round(float(challenges.get("visionScoreAdvantageLaneOpponent", 0.0)), 3),
+                "river_pink_coverage": round(float(challenges.get("controlWardTimeCoverageInRiverOrEnemyHalf", 0.0)), 3),
+                "ward_takedowns_early": int(challenges.get("wardTakedownsBefore20M", 0)),
+                "bounty_gold": round(float(challenges.get("bountyGold", 0.0)), 1),
             }
+
+            opp = enemy_by_pos.get(raw_pos) if raw_pos else None
+            if opp:
+                opp_gold = int(opp.get("goldEarned", 0))
+                opp_dmg = int(opp.get("totalDamageDealtToChampions", 0))
+                opp_vis = int(opp.get("visionScore", 0))
+                if gold_earned > 0 or opp_gold > 0:
+                    entry["opp_gold_diff"] = gold_earned - opp_gold
+                if damage > 0 or opp_dmg > 0:
+                    entry["opp_damage_diff"] = damage - opp_dmg
+                if vision > 0 or opp_vis > 0:
+                    entry["opp_vision_diff"] = vision - opp_vis
+
             if puuid and puuid in timeline_metrics:
                 entry["timeline"] = timeline_metrics[puuid]
             lineup[role] = entry
@@ -456,10 +670,14 @@ class RiotAPIClient:
             "result": result_str,
             "is_remake": is_remake,
             "duration_min": duration_min,
+            "total_match_kills": total_match_kills,
+            "enemy_kills": enemy_kills,
             "mvp": "N/A" if is_remake else target_squad[0].get("riotIdGameName", "Squad"),
             "squad_players": list(dict.fromkeys(linked_puuids[p["puuid"]]["name"] for p in target_squad)),
-            "lineup": lineup
+            "lineup": lineup,
         }
+        if team_objectives:
+            record["team_objectives"] = team_objectives
 
         if not is_remake:
             evaluate_match_lineup_and_mvp(record)
