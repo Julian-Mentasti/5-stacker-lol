@@ -812,12 +812,18 @@ def build_dashboard_payload(stats_mgr: Optional[StatsManager] = None, filepath: 
     gh_fb_cfg = cfg.get("integrations", {}).get("github_feedback", {})
     discord_cfg = cfg.get("discord", {})
     dash_cfg = cfg.get("dashboard", {})
+    tel_cfg = cfg.get("telemetry", {})
     github_repo = (
         os.getenv("GITHUB_REPO")
         or gh_fb_cfg.get("repo")
         or gh_pages_cfg.get("repo")
         or DEFAULT_GITHUB_REPO
     ).strip()
+    telemetry_endpoint = (
+        str(tel_cfg.get("endpoint") or "").strip().rstrip("/")
+        if (tel_cfg.get("enabled") and tel_cfg.get("web_analytics_enabled"))
+        else ""
+    )
 
     branding = {
         "group_name": cfg.get("group_name") or DEFAULT_GROUP_NAME,
@@ -826,6 +832,7 @@ def build_dashboard_payload(stats_mgr: Optional[StatsManager] = None, filepath: 
         "coordination_channel": discord_cfg.get("coordination_channel") or "5-stackers",
         "github_repo": github_repo,
         "default_mode": dash_cfg.get("default_mode") or "live",
+        "telemetry_endpoint": telemetry_endpoint,
     }
 
     return {

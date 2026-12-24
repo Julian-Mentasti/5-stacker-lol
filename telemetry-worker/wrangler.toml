@@ -1,0 +1,9 @@
+name = "5-stacker-telemetry"
+main = "src/index.js"
+compatibility_date = "2024-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "5-stacker-telemetry"
+# Replace with the database_id printed by: wrangler d1 create 5-stacker-telemetry
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

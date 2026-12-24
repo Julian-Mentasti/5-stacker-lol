@@ -54,6 +54,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "local_server_port": 8080,
         "default_mode": "live",
     },
+    "telemetry": {
+        "enabled": False,
+        "endpoint": "",
+        "web_analytics_enabled": False,
+        "heartbeat_interval_hours": 24,
+    },
     "flavor": {
         "embed_title": "🎮 League of Legends 5-Stack Coordinator",
         "bench_label": "🪑 Bench / Substitutes",
@@ -174,6 +180,14 @@ def _apply_env_overrides(cfg: Dict[str, Any]) -> Dict[str, Any]:
         dash_cfg["local_server_enabled"] = _parse_bool(env["DASHBOARD_LOCAL_SERVER"])
     if env.get("DASHBOARD_PORT"):
         dash_cfg["local_server_port"] = _parse_int(env["DASHBOARD_PORT"], dash_cfg["local_server_port"])
+
+    tel_cfg = cfg["telemetry"]
+    if env.get("TELEMETRY_ENABLED"):
+        tel_cfg["enabled"] = _parse_bool(env["TELEMETRY_ENABLED"])
+    if "TELEMETRY_ENDPOINT" in env and env["TELEMETRY_ENDPOINT"].strip():
+        tel_cfg["endpoint"] = env["TELEMETRY_ENDPOINT"].strip().rstrip("/")
+    if env.get("WEB_ANALYTICS_ENABLED"):
+        tel_cfg["web_analytics_enabled"] = _parse_bool(env["WEB_ANALYTICS_ENABLED"])
 
     return cfg
 

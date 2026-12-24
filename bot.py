@@ -27,6 +27,7 @@ from data_manager import StatsManager, is_remake_record
 from riot_api import RiotAPIClient, is_remake_match
 from rating_engine import score_player_in_match
 from github_tickets import GitHubTicketClient
+from telemetry import UsageTracker
 
 load_dotenv()
 
@@ -37,6 +38,7 @@ DISCORD_CFG = APP_CONFIG.get("discord", {})
 SCHEDULE_CFG = APP_CONFIG.get("schedule", {})
 RIOT_CFG = APP_CONFIG.get("integrations", {}).get("riot", {})
 DASHBOARD_CFG = APP_CONFIG.get("dashboard", {})
+TELEMETRY_CFG = APP_CONFIG.get("telemetry", {})
 FLAVOR = APP_CONFIG.get("flavor", {})
 
 COORDINATION_CHANNEL = DISCORD_CFG.get("coordination_channel", "5-stackers")
@@ -78,6 +80,28 @@ scheduler = RankedSchedule(
 )
 stats_mgr = StatsManager()
 github_client = GitHubTicketClient()
+usage_tracker = UsageTracker()
+HEARTBEAT_HOURS = max(1, int(TELEMETRY_CFG.get("heartbeat_interval_hours", 24)))
+
+
+@bot.event
+async def on_app_command_completion(interaction: discord.Interaction, command: app_commands.Command):
+    usage_tracker.record_command(command.name)
+
+
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    orig = getattr(error, "original", error)
+    usage_tracker.record_error(type(orig).__name__)
+    print(f"[CommandError] {type(orig).__name__} in /{getattr(interaction.command, 'name', 'unknown')}: {orig}")
+    try:
+        msg = "⚠️ Something went wrong while running that command. The error type has been logged."
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True)
+        else:
+            await interaction.response.send_message(msg, ephemeral=True)
+    except Exception:
+        pass
 
 
 def has_roster_role(user: discord.User | discord.Member) -> bool:
@@ -1016,6 +1040,7 @@ async def session_cmd(interaction: discord.Interaction, time_window: str):
         scheduled_iso=eval_res.get("target_iso") if parsed_ok else None,
         creator_id=str(interaction.user.id)
     )
+    usage_tracker.record_event("sessions_created")
 
     view = SessionRSVPView(session_id)
     embed = build_session_embed(session, interaction.guild)
@@ -2293,10 +2318,23 @@ async def auto_match_tracker():
                     stats_mgr.record_match_recap_message(m.get("match_id"), channel.id, sent_msg.id)
 
             if has_proper_match:
+                usage_tracker.record_event("matches_tracked", sum(1 for m in new_matches if not is_remake_record(m)))
                 await sync_living_synergy_threads(guild)
             await trigger_match_dashboard_sync()
         except Exception as e:
+            usage_tracker.record_error(type(e).__name__)
             print(f"[Tracker] Error in auto match poller: {e}")
+
+
+@tasks.loop(hours=HEARTBEAT_HOURS)
+async def telemetry_heartbeat_task():
+    await bot.wait_until_ready()
+    await usage_tracker.send_heartbeat(
+        stats_mgr=stats_mgr,
+        cfg=APP_CONFIG,
+        riot_configured=riot_client.is_configured(),
+        github_feedback_configured=github_client.is_configured(),
+    )
 
 
 COMMANDS_STATE_FILE = os.path.join("data", "commands_state.json")
@@ -2415,6 +2453,11 @@ async def on_ready():
     if not session_reminder_task.is_running():
         session_reminder_task.start()
         print("15-minute session countdown reminder task started.")
+
+    if TELEMETRY_CFG.get("enabled") and TELEMETRY_CFG.get("endpoint"):
+        if not telemetry_heartbeat_task.is_running():
+            telemetry_heartbeat_task.start()
+            print(f"Opt-in anonymous telemetry heartbeat started (every {HEARTBEAT_HOURS}h).")
 
     if riot_client.is_configured():
         print(f"Riot API Active (Region: {RIOT_REGION}, Poll Interval: {AUTO_TRACKING_INTERVAL}m)")
