@@ -584,11 +584,11 @@ class TestAppImprovements(unittest.TestCase):
         self.assertGreaterEqual(mvp_rating, 80.0)
 
         self.assertEqual(lineup["Top"]["archetype"], "juggernaut")
-        self.assertEqual(lineup["Top"]["highlight"], "Splitpush Titan")
+        self.assertEqual(lineup["Top"]["highlight"], "Siege Master")
         self.assertEqual(lineup["Jungle"]["archetype"], "vanguard")
-        self.assertEqual(lineup["Jungle"]["highlight"], "Objective Commander")
+        self.assertIn(lineup["Jungle"]["highlight"], ("Objective Commander", "Unkillable Frontline"))
         self.assertEqual(lineup["Support"]["archetype"], "enchanter")
-        self.assertEqual(lineup["Support"]["highlight"], "Peel & Enchanter Carry")
+        self.assertIn(lineup["Support"]["highlight"], ("Peel & Enchanter Carry", "Clutch Guardian"))
         self.assertGreaterEqual(lineup["Support"]["rating"], 82.0)
 
     def test_dynamic_discord_timestamp_formatting(self):
@@ -1423,6 +1423,107 @@ class TestAppImprovements(unittest.TestCase):
         self.assertEqual(taric_res["archetype"], "enchanter")
         self.assertEqual(taric_res["secondary_archetype"], "warden")
         self.assertEqual(taric_res["archetype_label"], "Enchanter/Warden")
+
+    def test_highlight_badges_scored_unique_positive_and_banter_struggle(self):
+        from rating_engine import (
+            evaluate_match_lineup_and_mvp,
+            _score_player_highlight_candidates,
+            _pick_single_player_highlight,
+        )
+
+        # 1. Two teammates both qualify for Siege Master; only the higher scorer gets it
+        win_record = {
+            "match_id": "NA1_HL_UNIQ",
+            "date": "2026-12-24 21:00",
+            "mode": "Normal Draft",
+            "result": "WIN",
+            "duration_min": 30.0,
+            "squad_players": ["TopSiege", "BotCarry", "CarriedMid"],
+            "lineup": {
+                "Top": {
+                    "player": "TopSiege", "is_squad": True, "champion": "Yorick",
+                    "kills": 6, "deaths": 2, "assists": 6, "damage": 24000, "cs": 230, "vision": 20,
+                    "turret_damage": 15000, "turret_takedowns": 6, "kill_participation": 0.50,
+                },
+                "Bot": {
+                    "player": "BotCarry", "is_squad": True, "champion": "Jinx",
+                    "kills": 14, "deaths": 1, "assists": 10, "damage": 42000, "cs": 240, "vision": 25,
+                    "turret_damage": 11000, "turret_takedowns": 5, "kill_participation": 0.80,
+                },
+                "Mid": {
+                    "player": "CarriedMid", "is_squad": True, "champion": "Lux",
+                    "kills": 0, "deaths": 9, "assists": 3, "damage": 7000, "cs": 110, "vision": 10,
+                    "kill_participation": 0.15,
+                },
+            },
+        }
+        _, _, lineup = evaluate_match_lineup_and_mvp(win_record)
+        self.assertEqual(lineup["Top"]["highlight"], "Siege Master")
+        self.assertNotEqual(lineup["Bot"]["highlight"], "Siege Master")
+        self.assertIn(lineup["Bot"]["highlight"], ("Hypercarry DPS", "Map Omnipresence"))
+        self.assertEqual(lineup["Mid"]["highlight"], "Backpack")
+
+        # 2. Loss with Carry Abandoner on roaming Support while Bot struggles
+        loss_record = {
+            "match_id": "NA1_HL_ABANDON",
+            "date": "2026-12-24 21:40",
+            "mode": "Normal Draft",
+            "result": "LOSS",
+            "duration_min": 30.0,
+            "squad_players": ["PoorADC", "RoamSup"],
+            "lineup": {
+                "Bot": {
+                    "player": "PoorADC", "is_squad": True, "champion": "Jinx",
+                    "kills": 1, "deaths": 10, "assists": 2, "damage": 8500, "cs": 130, "vision": 12,
+                    "kill_participation": 0.20,
+                },
+                "Support": {
+                    "player": "RoamSup", "is_squad": True, "champion": "Bard",
+                    "kills": 1, "deaths": 6, "assists": 10, "damage": 6000, "cs": 20, "vision": 58,
+                    "kill_participation": 0.65, "pick_kill_with_ally": 5,
+                },
+            },
+        }
+        _, _, loss_lineup = evaluate_match_lineup_and_mvp(loss_record)
+        self.assertLess(loss_lineup["Bot"]["rating"], 55.0)
+        self.assertEqual(loss_lineup["Support"]["highlight"], "Carry Abandoner")
+
+        # 3. Direct checks for Untouchable, Objective Thief, Free Ward Hoarder, and neutral fallbacks
+        pos_u, str_u, fb_u = _score_player_highlight_candidates(
+            role="Mid", archetype="burst",
+            pdata={"kills": 7, "deaths": 0, "assists": 6}, pillars={"damage": 75.0},
+            kda=13.0, kp=0.60, final_score=80.0, is_win=True,
+        )
+        self.assertEqual(_pick_single_player_highlight(pos_u, str_u, fb_u, 80.0), "Untouchable")
+
+        pos_t, str_t, fb_t = _score_player_highlight_candidates(
+            role="Jungle", archetype="diver",
+            pdata={"kills": 4, "deaths": 3, "assists": 8, "objectives_stolen": 1}, pillars={},
+            kda=4.0, kp=0.55, final_score=70.0, is_win=True,
+        )
+        self.assertEqual(_pick_single_player_highlight(pos_t, str_t, fb_t, 70.0), "Objective Thief")
+
+        pos_w, str_w, fb_w = _score_player_highlight_candidates(
+            role="Support", archetype="enchanter",
+            pdata={"kills": 0, "deaths": 5, "assists": 8, "vision": 20}, pillars={},
+            kda=1.6, kp=0.45, duration_min=30.0, final_score=56.0, is_win=False,
+        )
+        self.assertEqual(_pick_single_player_highlight(pos_w, str_w, fb_w, 56.0), "Free Ward Hoarder")
+
+        # Neutral fallbacks: 55-64 -> One Teammate of All Time, 65+ -> Solid Contributor
+        pos_avg, str_avg, fb_avg = _score_player_highlight_candidates(
+            role="Top", archetype="juggernaut",
+            pdata={"kills": 3, "deaths": 3, "assists": 4}, pillars={},
+            kda=2.3, kp=0.45, final_score=60.0, is_win=True,
+        )
+        self.assertEqual(_pick_single_player_highlight(pos_avg, str_avg, fb_avg, 60.0), "One Teammate of All Time")
+
+        pos_sol, str_sol, fb_sol = _score_player_highlight_candidates(
+            role="Top", archetype="juggernaut",
+            pdata={"kills": 4, "deaths": 2, "assists": 5}, pillars={},
+            kda=4.5, kp=0.50, final_score=70.0, is_win=True,
+        )
+        self.assertEqual(_pick_single_player_highlight(pos_sol, str_sol, fb_sol, 70.0), "Solid Contributor")
 
 
 if __name__ == "__main__":

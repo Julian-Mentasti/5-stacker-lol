@@ -888,8 +888,27 @@ def score_player_in_match(
     role_score = round(_clamp(role_base - death_penalty + outcome_adj, 15.0, 99.5), 1)
     archetype_score = round(_clamp(arch_base - death_penalty + outcome_adj, 15.0, 99.5), 1)
 
-    # Determine standout badge
-    highlight = _determine_player_highlight(role, scoring_primary, pdata, active_pillars, kda, kp)
+    # Compute ranked highlight badge candidates (used for single-player & team-unique assignment)
+    max_team_turret_dmg = max(
+        (int(p.get("turret_damage", 0) or 0) for p in lineup.values() if isinstance(p, dict)),
+        default=0,
+    )
+    pos_candidates, struggle_candidates, neutral_fallback = _score_player_highlight_candidates(
+        role=role,
+        archetype=scoring_primary,
+        pdata=pdata,
+        pillars=active_pillars,
+        kda=kda,
+        kp=kp,
+        duration_min=duration_min,
+        deaths_per_10m=deaths_per_10m,
+        dmg_share=float(pdata.get("team_damage_pct") or (damage / max(1, team_damage))) if has_damage else 0.0,
+        taken_pct=float(pdata.get("damage_taken_pct") or (dmg_taken / max(1, team_taken) if team_taken > 0 else 0.0)) if has_frontline else 0.0,
+        final_score=final_score,
+        is_win=is_win,
+        max_team_turret_dmg=max_team_turret_dmg,
+    )
+    highlight = _pick_single_player_highlight(pos_candidates, struggle_candidates, neutral_fallback, final_score)
 
     # Compute deterministic per-match coaching diagnostics
     coaching = _build_match_coaching_diagnostics(
@@ -920,10 +939,185 @@ def score_player_in_match(
         "parent_class": parent_class,
         "archetype_label": archetype_label,
         "highlight": highlight,
+        "highlight_candidates": {
+            "positive": pos_candidates,
+            "struggle": struggle_candidates,
+            "fallback": neutral_fallback,
+        },
         "pillars": active_pillars,
         "short_tip": coaching["short_tip"],
         "coaching": coaching,
     }
+
+
+_DAMAGE_SUBCLASSES = (
+    "marksman", "burst", "battlemage", "artillery",
+    "assassin", "skirmisher", "juggernaut", "diver", "specialist",
+)
+
+
+def _score_player_highlight_candidates(
+    role: str,
+    archetype: str,
+    pdata: dict,
+    pillars: Dict[str, float],
+    kda: float,
+    kp: float,
+    duration_min: float = 30.0,
+    deaths_per_10m: float = 0.0,
+    dmg_share: float = 0.0,
+    taken_pct: float = 0.0,
+    final_score: float = 65.0,
+    is_win: bool = True,
+    max_team_turret_dmg: int = 0,
+) -> Tuple[List[Tuple[float, str]], List[Tuple[float, str]], str]:
+    """
+    Evaluates all qualifying positive standout badges and banter struggle badges for a player,
+    scoring each by how far above threshold the player went (weighted by role/subclass fit).
+    Returns (positive_candidates, struggle_candidates, neutral_fallback).
+    """
+    pos: List[Tuple[float, str]] = []
+    struggle: List[Tuple[float, str]] = []
+
+    kills = int(pdata.get("kills", 0) or 0)
+    deaths = int(pdata.get("deaths", 0) or 0)
+    assists = int(pdata.get("assists", 0) or 0)
+    damage = int(pdata.get("damage", 0) or 0)
+    cs = int(pdata.get("cs", 0) or 0)
+    vision = int(pdata.get("vision", 0) or 0)
+    turret_dmg = int(pdata.get("turret_damage", 0) or 0)
+    turret_td = int(pdata.get("turret_takedowns", 0) or 0)
+    obj_dmg = int(pdata.get("objective_damage", 0) or 0)
+    epics = int(pdata.get("dragon_takedowns", 0) or 0) + int(pdata.get("baron_takedowns", 0) or 0)
+    steals = int(pdata.get("objectives_stolen", 0) or 0)
+    heal_shield = float(pdata.get("effective_heal_shield", 0) or pdata.get("heal_shield", 0) or 0.0)
+    ally_saves = int(pdata.get("save_ally_from_death", 0) or 0)
+    solo_kills = int(pdata.get("solo_kills", 0) or 0)
+    lane_adv = float(pdata.get("laning_gold_xp_advantage", 0) or 0.0)
+    max_cs_adv = float(pdata.get("max_cs_advantage", 0) or 0.0)
+    cc_score = float(pdata.get("cc_score", 0) or 0.0)
+    play_kills = int(pdata.get("immobilize_and_kill_with_ally", 0) or 0) + int(pdata.get("pick_kill_with_ally", 0) or 0)
+
+    cspm = cs / max(10.0, duration_min)
+    vspm = vision / max(10.0, duration_min)
+    cc_per_min = cc_score / max(10.0, duration_min)
+    hs_per_min = heal_shield / max(10.0, duration_min)
+
+    # --- Positive Standout Badges (only eligible if player had at least an average game >= 55) ---
+    if final_score >= 55.0:
+        # 1. True Feats
+        if steals >= 1:
+            pos.append((115.0 + steals * 15.0, "Objective Thief"))
+
+        if deaths == 0 and (kills + assists) >= 5:
+            pos.append((105.0 + min(20.0, (kills + assists) * 1.2), "Untouchable"))
+
+        if ally_saves >= 2:
+            fit = 8.0 if archetype in ("warden", "enchanter") or role == "Support" else 0.0
+            pos.append((96.0 + ally_saves * 8.0 + fit, "Clutch Guardian"))
+
+        if not is_win and final_score >= 78.0:
+            pos.append((94.0 + (final_score - 78.0) * 1.8, "Ace in Defeat"))
+
+        # 2. Playstyle Badges
+        if solo_kills >= 3 or (lane_adv >= 1000 and max_cs_adv >= 20) or max_cs_adv >= 35:
+            score = 84.0 + solo_kills * 5.0 + min(12.0, max(0.0, max_cs_adv - 15.0) * 0.4)
+            if role in ("Top", "Mid"):
+                score += 4.0
+            pos.append((score, "Lane Bully"))
+
+        if play_kills >= 10 or (cc_per_min >= 1.4 and kp >= 0.55):
+            fit = 6.0 if archetype in ("catcher", "vanguard", "warden") or role in ("Support", "Jungle") else 0.0
+            score = 82.0 + max(0.0, play_kills - 8) * 1.8 + max(0.0, cc_per_min - 1.1) * 8.0 + fit
+            pos.append((score, "Playmaker"))
+
+        is_top_turret = (turret_dmg > 0 and turret_dmg >= max_team_turret_dmg)
+        if turret_dmg >= 10000 or (turret_dmg >= 5000 and is_top_turret and turret_td >= 3):
+            fit = 8.0 if archetype in ("juggernaut", "skirmisher") or role == "Top" else 0.0
+            score = 82.0 + min(18.0, (turret_dmg - 5000) / 600.0) + fit
+            pos.append((score, "Siege Master"))
+
+        if epics >= 3 and (obj_dmg >= 15000 or role == "Jungle"):
+            fit = 8.0 if role == "Jungle" else 0.0
+            score = 83.0 + (epics - 2) * 5.0 + min(12.0, obj_dmg / 3500.0) + fit
+            pos.append((score, "Objective Commander"))
+
+        # 3. Refined Core Badges
+        dmg_pillar = pillars.get("damage", 0.0)
+        if dmg_pillar >= 82.0 and kda >= 3.5 and archetype in _DAMAGE_SUBCLASSES:
+            fit = 6.0 if archetype in ("marksman", "burst", "battlemage", "artillery", "assassin", "skirmisher") else 2.0
+            score = 84.0 + (dmg_pillar - 82.0) * 1.1 + min(8.0, (kda - 3.5) * 1.5) + fit
+            pos.append((score, "Hypercarry DPS"))
+
+        front_pillar = pillars.get("frontline", 0.0)
+        if front_pillar >= 82.0 and deaths_per_10m <= 2.2:
+            fit = 8.0 if archetype in ("vanguard", "warden", "juggernaut", "diver") else 0.0
+            score = 83.0 + (front_pillar - 82.0) * 1.1 + max(0.0, 2.2 - deaths_per_10m) * 4.0 + fit
+            pos.append((score, "Unkillable Frontline"))
+
+        if heal_shield >= 6000 or (hs_per_min >= 220.0 and (role == "Support" or archetype in ("enchanter", "warden"))):
+            fit = 8.0 if archetype in ("enchanter", "warden") or role == "Support" else 0.0
+            score = 84.0 + min(18.0, max(0.0, heal_shield - 4500.0) / 700.0) + fit
+            pos.append((score, "Peel & Enchanter Carry"))
+
+        vis_pillar = pillars.get("macro_vision", 0.0)
+        if role == "Support" and vis_pillar >= 82.0 and vspm >= 2.2:
+            score = 84.0 + (vis_pillar - 82.0) * 1.0 + min(10.0, (vspm - 2.2) * 6.0)
+            pos.append((score, "Vision Oracle"))
+
+        if kp >= 0.70 and kda >= 2.5:
+            fit = 5.0 if role in ("Jungle", "Support", "Mid") else 0.0
+            score = 80.0 + (kp - 0.70) * 60.0 + min(6.0, (kda - 2.5) * 1.2) + fit
+            pos.append((score, "Map Omnipresence"))
+
+    # --- Banter Struggle Badges ---
+    if role == "Support" and vision > 0 and vspm < 1.35 and (final_score < 60.0 or not pos):
+        struggle.append((88.0 + (1.35 - vspm) * 20.0, "Free Ward Hoarder"))
+
+    if final_score < 55.0:
+        if is_win:
+            struggle.append((95.0 + (55.0 - final_score) * 0.8, "Backpack"))
+        if deaths_per_10m >= 2.8 and dmg_share >= 0.18:
+            struggle.append((90.0 + (deaths_per_10m - 2.8) * 8.0 + (dmg_share - 0.18) * 30.0, "Limit Tester"))
+        if deaths_per_10m >= 2.5 and (taken_pct >= 0.24 or pillars.get("frontline", 0.0) >= 65.0):
+            struggle.append((89.0 + (deaths_per_10m - 2.5) * 7.0 + max(0.0, taken_pct - 0.20) * 40.0, "Damage Sponge"))
+        if deaths_per_10m >= 2.8:
+            struggle.append((86.0 + (deaths_per_10m - 2.8) * 10.0, "Grey Screen Tourist"))
+        if role != "Support" and kp < 0.35 and cspm >= 5.5:
+            struggle.append((85.0 + (0.35 - kp) * 40.0 + (cspm - 5.5) * 3.0, "AFK Farming"))
+        if archetype in _DAMAGE_SUBCLASSES and damage > 0 and dmg_share < 0.13:
+            struggle.append((84.0 + (0.13 - dmg_share) * 100.0, "Pacifist"))
+
+    pos.sort(key=lambda x: x[0], reverse=True)
+    struggle.sort(key=lambda x: x[0], reverse=True)
+
+    # Neutral fallbacks
+    if final_score >= 65.0:
+        neutral_fallback = "Solid Contributor"
+    elif final_score >= 55.0:
+        neutral_fallback = "One Teammate of All Time"
+    else:
+        if is_win:
+            neutral_fallback = "Backpack"
+        elif deaths >= 5:
+            neutral_fallback = "Grey Screen Tourist"
+        else:
+            neutral_fallback = "Limit Tester"
+
+    return pos, struggle, neutral_fallback
+
+
+def _pick_single_player_highlight(
+    pos_candidates: List[Tuple[float, str]],
+    struggle_candidates: List[Tuple[float, str]],
+    neutral_fallback: str,
+    final_score: float,
+) -> str:
+    if final_score >= 55.0 and pos_candidates:
+        return pos_candidates[0][1]
+    if struggle_candidates:
+        return struggle_candidates[0][1]
+    return neutral_fallback
 
 
 def _determine_player_highlight(
@@ -934,48 +1128,38 @@ def _determine_player_highlight(
     kda: float,
     kp: float,
 ) -> str:
-    if int(pdata.get("turret_takedowns", 0)) >= 4 or int(pdata.get("turret_damage", 0)) >= 10000:
-        return "Splitpush Titan"
-    if int(pdata.get("dragon_takedowns", 0)) + int(pdata.get("baron_takedowns", 0)) >= 3:
-        return "Objective Commander"
-    if float(pdata.get("effective_heal_shield", 0) or pdata.get("heal_shield", 0)) >= 6000:
-        return "Peel & Enchanter Carry"
-    if pillars.get("frontline", 0) >= 82.0:
-        return "Unkillable Frontline"
-    if role == "Support" and pillars.get("macro_vision", 0) >= 82.0:
-        return "Vision Oracle"
-    if (
-        pillars.get("damage", 0) >= 82.0
-        and kda >= 3.5
-        and archetype in (
-            "marksman", "burst", "battlemage", "artillery",
-            "assassin", "skirmisher", "juggernaut", "diver", "specialist",
-        )
-    ):
-        return "Hypercarry DPS"
-    if kp >= 0.68:
-        return "Map Omnipresence"
-    if kda >= 5.0:
-        return "Deathless Precision"
-    display = SUBCLASS_DISPLAY_NAMES.get(archetype, archetype.capitalize())
-    return f"{display} Specialist"
+    """Backwards-compatible single-player highlight resolver."""
+    pos, struggle, fallback = _score_player_highlight_candidates(
+        role=role,
+        archetype=archetype,
+        pdata=pdata,
+        pillars=pillars,
+        kda=kda,
+        kp=kp,
+    )
+    return _pick_single_player_highlight(pos, struggle, fallback, final_score=65.0)
 
 
 def evaluate_match_lineup_and_mvp(record: dict) -> Tuple[str, float, Dict[str, Any]]:
     """
     Scores every participant in `record['lineup']`, attaches `rating`, `grade`,
     `archetype`, `highlight`, `short_tip`, and `coaching` to each lineup entry,
+    enforces per-match uniqueness for positive standout badges across teammates,
     and selects the `@LOLers` squad member with the highest holistic rating as Match MVP.
     """
     lineup = record.get("lineup", {})
+    is_win = (record.get("result") == "WIN")
+    duration_min = max(10.0, float(record.get("duration_min") or 30.0))
     best_mvp = record.get("mvp") or "Squad"
     best_score = -1.0
     best_key = None
+    eval_by_role: Dict[str, Dict[str, Any]] = {}
 
     for role, pdata in lineup.items():
         if not isinstance(pdata, dict):
             continue
         eval_res = score_player_in_match(role, pdata, record)
+        eval_by_role[role] = eval_res
         pdata["rating"] = eval_res["rating"]
         pdata["role_rating"] = eval_res.get("role_rating", eval_res["rating"])
         pdata["archetype_rating"] = eval_res.get("archetype_rating", eval_res["rating"])
@@ -1010,6 +1194,72 @@ def evaluate_match_lineup_and_mvp(record: dict) -> Tuple[str, float, Dict[str, A
                 best_key = tiebreak_key
                 best_score = eval_res["rating"]
                 best_mvp = pdata.get("player", best_mvp)
+
+    # --- Team-level highlight badge resolution ---
+    # 1. Inject cross-role 'Carry Abandoner' for Support on a loss when Bot lane suffered
+    #    while Support roamed heavily (high KP/picks/vision).
+    sup_data = lineup.get("Support")
+    bot_data = lineup.get("Bot")
+    if (
+        not is_win
+        and isinstance(sup_data, dict)
+        and isinstance(bot_data, dict)
+        and "Support" in eval_by_role
+        and "Bot" in eval_by_role
+    ):
+        bot_rating = float(eval_by_role["Bot"].get("rating", 65.0))
+        sup_rating = float(eval_by_role["Support"].get("rating", 65.0))
+        sup_kp = float(sup_data.get("kill_participation", 0.0) or 0.0)
+        sup_picks = int(sup_data.get("pick_kill_with_ally", 0) or 0)
+        sup_vspm = float(sup_data.get("vision", 0) or 0) / duration_min
+        roamed_heavily = (sup_kp >= 0.55 or sup_picks >= 4 or sup_vspm >= 1.8)
+        if bot_rating < 55.0 and roamed_heavily and (sup_rating < 65.0 or (sup_rating - bot_rating) >= 12.0):
+            hc = eval_by_role["Support"].get("highlight_candidates")
+            if hc is not None:
+                hc["struggle"].append((92.0 + (55.0 - bot_rating) * 0.6, "Carry Abandoner"))
+                hc["struggle"].sort(key=lambda x: x[0], reverse=True)
+
+    # 2. Enforce uniqueness for positive standout badges across squad teammates
+    #    (higher candidate score wins the badge; runner-up falls back to 2nd-best badge).
+    #    Struggle badges and neutral fallbacks are allowed to repeat across teammates.
+    squad_roles = [
+        r for r, p in lineup.items()
+        if isinstance(p, dict) and p.get("is_squad", True) and r in eval_by_role
+    ]
+    all_pos_bids: List[Tuple[float, str, str]] = []
+    for r in squad_roles:
+        ev = eval_by_role[r]
+        hc = ev.get("highlight_candidates") or {}
+        if float(ev.get("rating", 0.0)) >= 55.0:
+            for sc, bname in hc.get("positive", []):
+                all_pos_bids.append((sc, r, bname))
+    all_pos_bids.sort(key=lambda x: x[0], reverse=True)
+
+    assigned_highlight: Dict[str, str] = {}
+    claimed_positive: set = set()
+    for sc, r, bname in all_pos_bids:
+        if r in assigned_highlight or bname in claimed_positive:
+            continue
+        assigned_highlight[r] = bname
+        claimed_positive.add(bname)
+
+    for r in squad_roles:
+        ev = eval_by_role[r]
+        hc = ev.get("highlight_candidates") or {}
+        if r in assigned_highlight:
+            final_hl = assigned_highlight[r]
+        elif hc.get("struggle"):
+            final_hl = hc["struggle"][0][1]
+        else:
+            final_hl = hc.get("fallback", ev.get("highlight", "Solid Contributor"))
+
+        pdata = lineup[r]
+        if pdata.get("highlight") != final_hl:
+            pdata["highlight"] = final_hl
+            if isinstance(pdata.get("short_tip"), str) and pdata["short_tip"].startswith("✓ Clean game — "):
+                pdata["short_tip"] = f"✓ Clean game — {final_hl}"
+                if isinstance(pdata.get("coaching"), dict):
+                    pdata["coaching"]["short_tip"] = pdata["short_tip"]
 
     record["mvp"] = best_mvp
     if best_score > 0:
