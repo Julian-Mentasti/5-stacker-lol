@@ -29,6 +29,13 @@
 - **Ephemeral Info Commands**: All read-only/lookup commands (`/sessions`, `/queue-check`, `/synergy`, `/botlane`, `/roster`, `/link-riot`, `/sync-matches`) default to `ephemeral=True` with an optional `public: bool = False` parameter.
 - **Automated GitHub Feedback Tickets**: Users can submit feedback via `/feedback` or the **💡 Feedback** button on session cards (`FeedbackModal`), which automatically opens a GitHub Issue on `jgdclima/5-stacker-lol` via `github_tickets.py`.
 
+## 6. Branching & PR Workflow (`main` Ruleset)
+- **Feature Branches & PRs Required**: All new implementations must be developed on a new branch off `main` and go through the Pull Request workflow. Do not commit or push directly to `main`, except for very minor code/doc changes (and only when appropriate).
+- **Protect `main` Ruleset**: `main` is protected by an active GitHub ruleset (`Protect main`, ID `30475789`) requiring:
+  - No branch deletion or force-pushes.
+  - A PR with **1 approving review** (stale reviews dismissed on push, all review threads resolved, extra approval for unattributed changes).
+  - Passing **`Tests & Checks`** CI workflow (`.github/workflows/ci.yml`), with the branch strictly up to date with `main` before merging.
+
 <!-- graphify-rules-start (managed by `graphify init`) -->
 ## Use Graphify before grep
 
