@@ -223,6 +223,68 @@ class TestPerformanceCoaching(unittest.TestCase):
         self.assertIn("short_tip", joao_prof["recent_matches"][0])
         self.assertIn("coaching", payload["matches"][0]["lineup"]["Bot"])
 
+    def test_death_profile_aggregates_causal_timeline_metrics(self):
+        matches = [
+            {
+                "match_id": "NA1_TL_NEW_1",
+                "result": "WIN",
+                "duration_min": 30.0,
+                "lineup": {
+                    "Top": {
+                        "player": "João",
+                        "is_squad": True,
+                        "champion": "Ornn",
+                        "kills": 4,
+                        "deaths": 3,
+                        "assists": 10,
+                        "timeline": {
+                            "early_deaths": 1,
+                            "mid_deaths": 1,
+                            "late_deaths": 1,
+                            "pre_objective_deaths": 1,
+                            "pre_building_deaths": 2,
+                            "trade_deaths": 1,
+                            "objective_converting_takedowns": 3,
+                            "early_roam_takedowns": 2,
+                        },
+                    }
+                },
+            },
+            {
+                "match_id": "NA1_TL_NEW_2",
+                "result": "LOSS",
+                "duration_min": 28.0,
+                "lineup": {
+                    "Top": {
+                        "player": "João",
+                        "is_squad": True,
+                        "champion": "Ornn",
+                        "kills": 2,
+                        "deaths": 4,
+                        "assists": 5,
+                        "timeline": {
+                            "early_deaths": 1,
+                            "mid_deaths": 2,
+                            "late_deaths": 1,
+                            "pre_objective_deaths": 0,
+                            "pre_building_deaths": 0,
+                            "trade_deaths": 2,
+                            "objective_converting_takedowns": 1,
+                            "early_roam_takedowns": 0,
+                        },
+                    }
+                },
+            },
+        ]
+        report = build_player_coaching_report("João", matches)
+        dp = report["death_profile"]
+        self.assertIsNotNone(dp)
+        self.assertEqual(dp["games_with_timeline"], 2)
+        self.assertEqual(dp["pre_building_deaths_avg"], 1.0)
+        self.assertEqual(dp["trade_deaths_avg"], 1.5)
+        self.assertEqual(dp["objective_converting_takedowns_avg"], 2.0)
+        self.assertEqual(dp["early_roam_takedowns_avg"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

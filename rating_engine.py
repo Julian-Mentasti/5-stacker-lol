@@ -1599,6 +1599,7 @@ def build_player_coaching_report(
     # 3. Timeline laning & death-timing profile
     tl_games = 0
     early_d, mid_d, late_d, pre_obj_d = 0, 0, 0, 0
+    pre_bldg_d, trade_d, obj_conv_td, early_roam_td = 0, 0, 0, 0
     gd10_vals, csd10_vals, gd15_vals, csd15_vals = [], [], [], []
     for _m, _r, p, _ev in appearances:
         tl = p.get("timeline") if isinstance(p.get("timeline"), dict) else None
@@ -1609,6 +1610,10 @@ def build_player_coaching_report(
         mid_d += int(tl.get("mid_deaths", 0))
         late_d += int(tl.get("late_deaths", 0))
         pre_obj_d += int(tl.get("pre_objective_deaths", 0))
+        pre_bldg_d += int(tl.get("pre_building_deaths", 0))
+        trade_d += int(tl.get("trade_deaths", 0))
+        obj_conv_td += int(tl.get("objective_converting_takedowns", 0))
+        early_roam_td += int(tl.get("early_roam_takedowns", 0))
         if isinstance(tl.get("gold_diff_10"), (int, float)):
             gd10_vals.append(float(tl["gold_diff_10"]))
         if isinstance(tl.get("cs_diff_10"), (int, float)):
@@ -1626,6 +1631,10 @@ def build_player_coaching_report(
             "mid_deaths_avg": round(mid_d / tl_games, 2),
             "late_deaths_avg": round(late_d / tl_games, 2),
             "pre_objective_deaths_avg": round(pre_obj_d / tl_games, 2),
+            "pre_building_deaths_avg": round(pre_bldg_d / tl_games, 2),
+            "trade_deaths_avg": round(trade_d / tl_games, 2),
+            "objective_converting_takedowns_avg": round(obj_conv_td / tl_games, 2),
+            "early_roam_takedowns_avg": round(early_roam_td / tl_games, 2),
             "avg_gold_diff_10": round(sum(gd10_vals) / len(gd10_vals), 0) if gd10_vals else None,
             "avg_cs_diff_10": round(sum(csd10_vals) / len(csd10_vals), 1) if csd10_vals else None,
             "avg_gold_diff_15": round(sum(gd15_vals) / len(gd15_vals), 0) if gd15_vals else None,
