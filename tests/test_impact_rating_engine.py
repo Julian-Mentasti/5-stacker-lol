@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import bot as bot_mod
 from rating_engine import score_player_in_match
 
 
@@ -198,6 +201,38 @@ class TestImpactRatingEngine(unittest.TestCase):
         res_vac = score_player_in_match("Bot", gold_vacuum, match_ctx)
         self.assertGreater(res_eff["pillars"]["damage"], res_vac["pillars"]["damage"] + 8.0)
         self.assertGreater(res_eff["rating"], res_vac["rating"])
+
+    def test_non_summoners_rift_zero_objectives_omits_objective_pillar(self):
+        """ARAM / non-SR games with all-zero Riot objective fields should omit the objective pillar."""
+        aram_ctx = {
+            "result": "WIN",
+            "duration_min": 18.0,
+            "is_summoners_rift": False,
+        }
+        aram_player = {
+            "champion": "Jinx",
+            "kills": 12,
+            "deaths": 4,
+            "assists": 15,
+            "damage": 28000,
+            "cs": 70,
+            "vision": 0,
+            "turret_damage": 0,
+            "objective_damage": 0,
+            "turret_takedowns": 0,
+            "has_riot_objective_fields": True,
+        }
+        res = score_player_in_match("Flex", aram_player, aram_ctx)
+        self.assertNotIn("objective", res["pillars"])
+
+    def test_bot_close_runs_orig_close_even_if_riot_client_close_raises(self):
+        mock_riot = MagicMock()
+        mock_riot.close = AsyncMock(side_effect=RuntimeError("session close boom"))
+        mock_orig_close = AsyncMock()
+        with patch.object(bot_mod, "riot_client", mock_riot), patch.object(bot_mod, "_orig_bot_close", mock_orig_close):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(bot_mod._close_with_cleanup())
+        mock_orig_close.assert_awaited_once()
 
 
 if __name__ == "__main__":

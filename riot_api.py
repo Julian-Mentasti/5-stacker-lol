@@ -65,6 +65,17 @@ def _is_position_in_lane(pos_role: str, x: Optional[int], y: Optional[int]) -> b
     return False
 
 
+def _is_any_lane_position(x: Optional[int], y: Optional[int]) -> bool:
+    """Returns True if (x, y) falls inside Top, Mid, or Bot lane corridors (used for jungle ganks)."""
+    if x is None or y is None:
+        return False
+    return (
+        _is_position_in_lane("TOP", x, y)
+        or _is_position_in_lane("MIDDLE", x, y)
+        or _is_position_in_lane("BOTTOM", x, y)
+    )
+
+
 REMAKE_MAX_DURATION_SEC = 300  # 5 minutes
 
 
@@ -416,7 +427,7 @@ class RiotAPIClient:
                 for td in p_takedowns
                 if td["ts"] < 14 * 60_000
                 and (
-                    pos == "JUNGLE"
+                    (pos == "JUNGLE" and _is_any_lane_position(td["x"], td["y"]))
                     or (pos in ("TOP", "MIDDLE", "BOTTOM", "UTILITY") and not _is_position_in_lane(pos, td["x"], td["y"]))
                 )
             )
@@ -556,7 +567,7 @@ class RiotAPIClient:
                 else f"{p.get('riotIdGameName', 'Player')}#{p.get('riotIdTagline', '')}"
             )
 
-            raw_pos = p.get("teamPosition", "").upper()
+            raw_pos = (p.get("teamPosition") or "").upper()
             base_role = POSITION_MAP.get(raw_pos, raw_pos or "Flex")
             role = base_role
             if role in lineup:

@@ -823,7 +823,8 @@ def score_player_in_match(
 
     has_objectives = any(x > 0 for x in (turret_dmg, obj_dmg, turret_takedowns, dragons, barons, heralds, grubs, steals)) or first_tower
     has_riot_obj_fields = bool(pdata.get("has_riot_objective_fields", False))
-    if has_objectives or has_riot_obj_fields:
+    is_summoners_rift = ctx.get("is_summoners_rift", True)
+    if has_objectives or (has_riot_obj_fields and is_summoners_rift):
         is_structural_focus = scoring_primary in ("juggernaut", "skirmisher")
         struct_raw = turret_dmg + (turret_takedowns * 1500) + (turret_plates * 600) + (2200 if first_tower else 0)
         struct_pts = _ratio_score(

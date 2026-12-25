@@ -166,6 +166,59 @@ class TestRiotImpactMetrics(unittest.TestCase):
         self.assertEqual(tl["objective_converting_takedowns"], 2)
         self.assertEqual(tl["shutdown_gold_given"], 600)
 
+    def test_null_team_position_does_not_crash_parse_squad_match(self):
+        match_data = {
+            "metadata": {"matchId": "NA1_NULL_POS"},
+            "info": {
+                "queueId": 440,
+                "gameMode": "CLASSIC",
+                "gameDuration": 1800,
+                "gameEndTimestamp": 1700000000000,
+                "participants": [
+                    {"puuid": "puuid-alpha", "teamId": 100, "teamPosition": None, "championName": "Jinx", "kills": 5, "deaths": 2, "assists": 4, "win": True},
+                    {"puuid": "puuid-bravo", "teamId": 100, "teamPosition": None, "championName": "Lulu", "kills": 1, "deaths": 1, "assists": 10, "win": True},
+                ],
+            },
+        }
+        rec = self.client.parse_squad_match(match_data, self.linked, min_squad_size=2)
+        self.assertIsNotNone(rec)
+        self.assertEqual(set(rec["lineup"].keys()), {"Flex", "Flex_2"})
+
+    def test_jungler_early_roam_takedowns_counts_lane_ganks_only(self):
+        match_data = {
+            "metadata": {"matchId": "NA1_JNG_GANKS"},
+            "info": {
+                "queueId": 440,
+                "gameMode": "CLASSIC",
+                "gameDuration": 1800,
+                "gameEndTimestamp": 1700000000000,
+                "participants": [
+                    {"participantId": 1, "puuid": "puuid-alpha", "teamId": 100, "teamPosition": "JUNGLE", "championName": "Vi", "kills": 2, "deaths": 0, "assists": 1, "win": True},
+                    {"participantId": 2, "puuid": "puuid-bravo", "teamId": 100, "teamPosition": "TOP", "championName": "Ornn", "kills": 1, "deaths": 0, "assists": 1, "win": True},
+                ],
+            },
+        }
+        timeline_data = {
+            "info": {
+                "frames": [
+                    {
+                        "timestamp": 420_000,
+                        "participantFrames": {},
+                        "events": [
+                            # Top-lane gank (< 14m, inside TOP lane corridor) -> counts!
+                            {"type": "CHAMPION_KILL", "timestamp": 300_000, "killerId": 1, "victimId": 6, "assistingParticipantIds": [2], "position": {"x": 2000, "y": 12500}},
+                            # Jungle skirmish (< 14m, inside jungle outside all lanes) -> does NOT count!
+                            {"type": "CHAMPION_KILL", "timestamp": 400_000, "killerId": 1, "victimId": 7, "assistingParticipantIds": [], "position": {"x": 5600, "y": 9500}},
+                            # Missing coordinates -> does NOT count!
+                            {"type": "CHAMPION_KILL", "timestamp": 410_000, "killerId": 1, "victimId": 8, "assistingParticipantIds": []},
+                        ],
+                    }
+                ]
+            }
+        }
+        rec = self.client.parse_squad_match(match_data, self.linked, min_squad_size=2, timeline_data=timeline_data)
+        self.assertEqual(rec["lineup"]["Jungle"]["timeline"]["early_roam_takedowns"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
