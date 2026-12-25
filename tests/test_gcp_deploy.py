@@ -34,9 +34,10 @@ class TestGcpOneClickDeployment(unittest.TestCase):
         # Firewall rule must require explicit --source-ranges validated as /16-/32 IPv4 CIDRs
         self.assertIn('--source-ranges="$DASHBOARD_SOURCE_RANGES"', deploy_sh)
         self.assertIn("validate_dashboard_source_ranges", deploy_sh)
-        # Existing optional secrets must bind secretAccessor and verify an enabled version before referencing
+        # Existing optional secrets must bind secretAccessor and verify the latest version is ENABLED before referencing
         self.assertIn("bind_existing_secret_if_usable", deploy_sh)
-        self.assertIn('--filter="state=ENABLED"', deploy_sh)
+        self.assertIn("versions describe latest", deploy_sh)
+        self.assertIn('"$latest_state" != "ENABLED"', deploy_sh)
         # Non-secret config passed via metadata file (immune to ',' or '@' delimiter splitting)
         self.assertIn("app-config=${TMP_META_CFG}", deploy_sh)
         self.assertNotIn("^@^", deploy_sh)
@@ -198,6 +199,75 @@ done
         res = subprocess.run([bash, "-c", probe], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, f"CIDR validation check failed: {res.stderr}")
 
+    def test_deploy_bind_existing_secret_checks_latest_version_state(self):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash not available on host")
+
+        probe = r'''
+set -euo pipefail
+source <(sed -n '/^bind_existing_secret_if_usable()/,/^}/p' deploy/gcp/deploy.sh)
+PROJECT_ID="test-proj"
+SA_EMAIL="sa@test-proj.iam.gserviceaccount.com"
+IAM_CALLED=0
+
+gcloud() {
+  if [[ "$1" == "secrets" && "$2" == "describe" ]]; then
+    return 0
+  elif [[ "$1" == "secrets" && "$2" == "versions" && "$3" == "describe" && "$4" == "latest" ]]; then
+    if [[ "$MOCK_LATEST_STATE" == "ERR" ]]; then
+      return 1
+    fi
+    printf '%s' "$MOCK_LATEST_STATE"
+    return 0
+  elif [[ "$1" == "secrets" && "$2" == "versions" && "$3" == "list" ]]; then
+    # Simulate an older ENABLED version being present
+    printf 'projects/123/secrets/s/versions/1'
+    return 0
+  elif [[ "$1" == "secrets" && "$2" == "add-iam-policy-binding" ]]; then
+    IAM_CALLED=1
+    return "${MOCK_IAM_RC:-0}"
+  fi
+  return 1
+}
+
+# Older version ENABLED, but latest DISABLED -> must skip without binding IAM
+IAM_CALLED=0
+if MOCK_LATEST_STATE=DISABLED bind_existing_secret_if_usable "five-stacker-riot-key" 2>/dev/null; then
+  echo "ERROR: DISABLED latest version should not bind" >&2
+  exit 1
+fi
+[[ "$IAM_CALLED" -eq 0 ]]
+
+# latest DESTROYED or describe error -> must skip without binding IAM
+IAM_CALLED=0
+if MOCK_LATEST_STATE=DESTROYED bind_existing_secret_if_usable "five-stacker-riot-key" 2>/dev/null; then
+  echo "ERROR: DESTROYED latest version should not bind" >&2
+  exit 1
+fi
+[[ "$IAM_CALLED" -eq 0 ]]
+
+IAM_CALLED=0
+if MOCK_LATEST_STATE=ERR bind_existing_secret_if_usable "five-stacker-riot-key" 2>/dev/null; then
+  echo "ERROR: missing latest version should not bind" >&2
+  exit 1
+fi
+[[ "$IAM_CALLED" -eq 0 ]]
+
+# latest ENABLED + IAM grant fails -> must return 1
+if MOCK_LATEST_STATE=ENABLED MOCK_IAM_RC=1 bind_existing_secret_if_usable "five-stacker-riot-key" 2>/dev/null; then
+  echo "ERROR: failed IAM grant should not bind" >&2
+  exit 1
+fi
+
+# latest ENABLED + IAM grant succeeds -> must bind and return 0
+IAM_CALLED=0
+MOCK_LATEST_STATE=ENABLED MOCK_IAM_RC=0 bind_existing_secret_if_usable "five-stacker-riot-key"
+[[ "$IAM_CALLED" -eq 1 ]]
+'''
+        res = subprocess.run([bash, "-c", probe], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"bind_existing_secret_if_usable check failed: {res.stderr}")
+
     def test_deploy_bind_existing_secret_returns_failure_when_iam_binding_fails(self):
         bash = shutil.which("bash")
         if not bash:
@@ -212,8 +282,8 @@ SA_EMAIL="five-stacker-bot@demo-proj.iam.gserviceaccount.com"
 gcloud() {
   if [[ "$1" == "secrets" && "$2" == "describe" ]]; then
     return 0
-  elif [[ "$1" == "secrets" && "$2" == "versions" ]]; then
-    printf 'projects/demo-proj/secrets/five-stacker-riot-key/versions/1\n'
+  elif [[ "$1" == "secrets" && "$2" == "versions" && "$3" == "describe" && "$4" == "latest" ]]; then
+    printf 'ENABLED\n'
     return 0
   elif [[ "$1" == "secrets" && "$2" == "add-iam-policy-binding" ]]; then
     return "$MOCK_IAM_RC"

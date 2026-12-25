@@ -216,13 +216,13 @@ bind_existing_secret_if_usable() {
   if ! gcloud secrets describe "$secret_name" --project="$PROJECT_ID" >/dev/null 2>&1; then
     return 1
   fi
-  local enabled_ver
-  enabled_ver="$(gcloud secrets versions list "$secret_name" \
-    --filter="state=ENABLED" \
-    --limit=1 \
-    --format="value(name)" \
+  local latest_state
+  latest_state="$(gcloud secrets versions describe latest \
+    --secret="$secret_name" \
+    --format="value(state)" \
     --project="$PROJECT_ID" 2>/dev/null || true)"
-  if [[ -z "$enabled_ver" ]]; then
+  if [[ "$latest_state" != "ENABLED" ]]; then
+    echo "Warning: Existing secret '${secret_name}' has latest version state '${latest_state:-MISSING}' (not ENABLED); skipping it." >&2
     return 1
   fi
   if ! gcloud secrets add-iam-policy-binding "$secret_name" \
