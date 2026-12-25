@@ -202,6 +202,28 @@ class TestPerformanceCoaching(unittest.TestCase):
         self.assertIn("⏱️ Laning & Death Timing (Timeline)", field_names)
         self.assertIn("🧭 Role & Champion Fit", field_names)
 
+        # Verify causal timeline averages appear in the Discord embed timeline field
+        tl_field = next(f for f in coach_embed.fields if f.name == "⏱️ Laning & Death Timing (Timeline)")
+        self.assertIn("Pre-Bldg", tl_field.value)
+        self.assertIn("Traded", tl_field.value)
+        self.assertIn("Obj-Conv TD", tl_field.value)
+        self.assertIn("Early Roam TD", tl_field.value)
+
+        # Legacy death_profile without causal keys should omit the causal impact line
+        legacy_report = {
+            **report,
+            "death_profile": {
+                **report["death_profile"],
+                "pre_building_deaths_avg": None,
+                "trade_deaths_avg": None,
+                "objective_converting_takedowns_avg": None,
+                "early_roam_takedowns_avg": None,
+            },
+        }
+        legacy_embed = build_coach_embed(legacy_report)
+        legacy_tl_field = next(f for f in legacy_embed.fields if f.name == "⏱️ Laning & Death Timing (Timeline)")
+        self.assertNotIn("Causal Impact / Game", legacy_tl_field.value)
+
         # Verify /coach command is registered
         cmd_names = {cmd.name for cmd in bot.tree.get_commands()}
         self.assertIn("coach", cmd_names)
