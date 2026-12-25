@@ -2574,9 +2574,11 @@ _orig_bot_close = bot.close
 
 
 async def _close_with_cleanup():
-    if riot_client:
-        await riot_client.close()
-    await _orig_bot_close()
+    try:
+        if riot_client:
+            await riot_client.close()
+    finally:
+        await _orig_bot_close()
 
 
 bot.close = _close_with_cleanup
