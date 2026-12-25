@@ -1,0 +1,28 @@
+# Local Graphify output
+graphify-out/
+
+# Environment, secrets, and local config
+.env
+config.json
+
+# Python virtual environments & bytecode
+.venv/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Runtime data, logs, and generated dashboard payloads
+data/
+web/data/
+*.log
+
+# Tooling, IDE, and OS artifacts
+node_modules/
+.wrangler/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.code-workspace

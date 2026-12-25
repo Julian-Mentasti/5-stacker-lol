@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, time, timedelta
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 import pytz
 
 try:

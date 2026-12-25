@@ -28,3 +28,24 @@
 - **Living Synergy Threads**: The bot maintains 4 living threads in `#5-stackers` (`botlane`, `mid_jungle`, `top_jungle`, `support_jungle` tracked in `data['synergy_threads']`) whose leaderboard messages are edited in-place whenever new match data is processed.
 - **Ephemeral Info Commands**: All read-only/lookup commands (`/sessions`, `/queue-check`, `/synergy`, `/botlane`, `/roster`, `/link-riot`, `/sync-matches`) default to `ephemeral=True` with an optional `public: bool = False` parameter.
 - **Automated GitHub Feedback Tickets**: Users can submit feedback via `/feedback` or the **💡 Feedback** button on session cards (`FeedbackModal`), which automatically opens a GitHub Issue on `jgdclima/5-stacker-lol` via `github_tickets.py`.
+
+## 6. Branching & PR Workflow (`main` Ruleset)
+- **Feature Branches & PRs Required**: All new implementations must be developed on a new branch off `main` and go through the Pull Request workflow. Do not commit or push directly to `main`, except for very minor code/doc changes (and only when appropriate).
+- **Protect `main` Ruleset**: `main` is protected by an active GitHub ruleset (`Protect main`, ID `30475789`) requiring:
+  - No branch deletion or force-pushes.
+  - A PR with **1 approving review** (stale reviews dismissed on push, all review threads resolved, extra approval for unattributed changes).
+  - Passing **`Tests & Checks`** CI workflow (`.github/workflows/ci.yml`), with the branch strictly up to date with `main` before merging.
+
+<!-- graphify-rules-start (managed by `graphify init`) -->
+## Use Graphify before grep
+
+This repository is indexed by Graphify: a code graph over its call, dependency, and test structure, exposed through a connected Graphify MCP server. Before reaching for grep or reading files, use the Graphify tools your MCP client lists (their exact names and descriptions are in the server's tool list) for what the graph knows and a text search does not:
+
+- find where a symbol, function, or class is defined (instead of grepping for it)
+- understand how something works, or where a behavior is handled
+- find who calls a function, or what it calls
+- see what a change affects (its blast radius) and which tests cover it
+- map a file's dependencies and dependents
+
+Fall back to grep or file reads only for what the graph does not model: literal string or comment matches, non-indexed files, or reading a file you have already located. If no Graphify tools are listed, check the MCP server connection.
+<!-- graphify-rules-end -->

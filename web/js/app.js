@@ -3,10 +3,12 @@
  */
 
 import { loadDashboardData } from './data-loader.js';
+import { escapeHtml } from './utils.js';
 import {
   renderOverviewTab,
   renderSessionsTab,
   renderPlayersTab,
+  renderBadgesTab,
   openPlayerModal,
   closePlayerModal,
   renderSynergiesTab,
@@ -20,7 +22,7 @@ import {
   selectBuilderPreset
 } from './squad-builder.js';
 
-const VALID_TABS = new Set(['overview', 'sessions', 'players', 'synergies', 'builder', 'trends', 'faq']);
+const VALID_TABS = new Set(['overview', 'sessions', 'players', 'badges', 'synergies', 'builder', 'trends', 'faq']);
 
 let RAW_BUNDLE = null;
 let datasetMode = 'demo';
@@ -33,9 +35,14 @@ let filters = {
   search: ''
 };
 let playerSort = { key: 'avg_rating', asc: false };
+let badgesState = { category: 'ALL', sortBy: 'count' };
 let synergyCategory = 'ALL';
 let synergySort = { key: 'synergy_score', asc: false };
 let champSort = { key: 'picks', asc: false };
+
+function getBadgeCatalog() {
+  return RAW_BUNDLE?.rating_formulas?.badge_catalog || null;
+}
 
 function getActiveData() {
   if (!RAW_BUNDLE) return {};
@@ -57,9 +64,11 @@ function syncUrlState() {
 
 function renderAll() {
   const data = getActiveData();
+  const catalog = getBadgeCatalog();
   renderOverviewTab(data, filters);
   renderSessionsTab(data, filters);
-  renderPlayersTab(data, filters, playerSort);
+  renderPlayersTab(data, filters, playerSort, catalog);
+  renderBadgesTab(data, filters, badgesState, catalog);
   renderSynergiesTab(data, filters, synergyCategory, synergySort);
   renderSquadBuilderTab(data);
   renderTrendsTab(data, filters, champSort, currentTab);
@@ -170,7 +179,12 @@ function switchTab(tabId, scrollAnchor = null) {
   }
 
   document.querySelectorAll('.nav-tab').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.tab === targetTab);
+    const isActive = btn.dataset.tab === targetTab;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    if (isActive && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   });
   document.querySelectorAll('.tab-panel').forEach(panel => {
     panel.classList.toggle('active', panel.id === 'tab-' + targetTab);
@@ -249,7 +263,7 @@ function bindEvents() {
 window.setDatasetMode = setDatasetMode;
 window.switchTab = switchTab;
 window.resetFilters = resetFilters;
-window.openPlayerModal = (playerName, compareName = '__SQUAD_AVG__') => openPlayerModal(getActiveData(), playerName, compareName);
+window.openPlayerModal = (playerName, compareName = '__SQUAD_AVG__') => openPlayerModal(getActiveData(), playerName, compareName, getBadgeCatalog());
 window.closePlayerModal = closePlayerModal;
 window.renderSessionsTab = () => renderSessionsTab(getActiveData(), filters);
 
@@ -260,7 +274,27 @@ window.sortPlayersBy = key => {
     playerSort.key = key;
     playerSort.asc = (key === 'name' || key === 'main_role');
   }
-  renderPlayersTab(getActiveData(), filters, playerSort);
+  renderPlayersTab(getActiveData(), filters, playerSort, getBadgeCatalog());
+};
+
+window.setBadgeCategory = cat => {
+  badgesState.category = cat;
+  document.querySelectorAll('#badge-category-pills .role-pill').forEach(p => {
+    const isActive = p.dataset.badgeCat === cat;
+    p.classList.toggle('active', isActive);
+    p.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
+  renderBadgesTab(getActiveData(), filters, badgesState, getBadgeCatalog());
+};
+
+window.setBadgeSortMode = mode => {
+  badgesState.sortBy = mode === 'rate' ? 'rate' : 'count';
+  document.querySelectorAll('#badge-sort-toggle .mode-btn').forEach(btn => {
+    const isActive = btn.dataset.badgeSort === badgesState.sortBy;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
+  renderBadgesTab(getActiveData(), filters, badgesState, getBadgeCatalog());
 };
 
 window.setSynergyCategory = cat => {
@@ -309,7 +343,7 @@ async function initDashboard() {
     console.error(err);
     const main = document.querySelector('main.main-container');
     if (main) {
-      main.innerHTML = `<div class="hex-card empty-state">${err.message}</div>`;
+      main.innerHTML = `<div class="hex-card empty-state">${escapeHtml(err.message)}</div>`;
     }
     return;
   }
