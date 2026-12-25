@@ -20,3 +20,6 @@ web/data/
 .DS_Store
 Thumbs.db
 *.code-workspace
+
+# Local Graphify output
+graphify-out/

@@ -4,6 +4,7 @@
 
 import {
   escapeHtml,
+  escapeJsAttr,
   getSquadPlayerNameSet,
   gradeClass,
   isSquadLineupEntry,
@@ -18,6 +19,10 @@ import {
   destroyPlayerRadarChart
 } from './charts.js';
 import { renderSquadBuilderTab } from './squad-builder.js';
+import {
+  BADGE_CATEGORY_META,
+  computeBadgeStats
+} from './badges.js';
 
 export function matchPassesFilters(match, filters, squadNames = null) {
   if (filters.mode !== 'ALL') {
@@ -237,7 +242,7 @@ export function renderOverviewTab(data, filters) {
 
   // 4. Top Players & Top Synergies Mini Lists
   const topPlayersHtml = (data.players || []).filter(p => p.games > 0).slice(0, 5).map((p, idx) => `
-    <div onclick="openPlayerModal('${escapeHtml(p.name)}')" style="display: flex; align-items: center; justify-content: space-between; padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--border-subtle); cursor: pointer;">
+    <div onclick="openPlayerModal('${escapeJsAttr(p.name)}')" style="display: flex; align-items: center; justify-content: space-between; padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--border-subtle); cursor: pointer;">
       <div style="display: flex; align-items: center; gap: 0.65rem;">
         <span style="font-weight: 800; color: var(--gold-primary); width: 20px;">#${idx + 1}</span>
         <div>
@@ -301,7 +306,7 @@ export function renderOverviewTab(data, filters) {
       const kda = ((p.kills + p.assists) / Math.max(1, p.deaths)).toFixed(2);
       const isMvp = isSquad && p.player === m.mvp;
       const playerLabel = isSquad
-        ? `<strong style="cursor: pointer; color: var(--gold-bright);" onclick="openPlayerModal('${escapeHtml(p.player)}')">${escapeHtml(p.player)}</strong>`
+        ? `<strong style="cursor: pointer; color: var(--gold-bright);" onclick="openPlayerModal('${escapeJsAttr(p.player)}')">${escapeHtml(p.player)}</strong>`
         : `<span style="color: var(--text-dim);">${escapeHtml(p.player)}</span> <span style="font-size: 0.7rem; color: var(--text-dim);">(Random)</span>`;
       const shortTip = isSquad ? (p.short_tip || p.coaching?.short_tip || '') : '';
       const tipTone = shortTip.startsWith('✓') ? 'clean' : 'improve';
@@ -358,7 +363,7 @@ export function renderOverviewTab(data, filters) {
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; flex-wrap: wrap;">
               <div>
                 <span class="role-badge">${escapeHtml(role)}</span>
-                <strong style="color: var(--gold-bright); cursor: pointer;" onclick="openPlayerModal('${escapeHtml(p.player)}')">${escapeHtml(p.player)}</strong>
+                <strong style="color: var(--gold-bright); cursor: pointer;" onclick="openPlayerModal('${escapeJsAttr(p.player)}')">${escapeHtml(p.player)}</strong>
                 <span style="font-size: 0.74rem; color: var(--text-muted);">(${escapeHtml(p.champion)})</span>
               </div>
               <div style="display: flex; gap: 0.3rem; flex-wrap: wrap; align-items: center;">
@@ -483,7 +488,7 @@ export function renderSessionsTab(data, filters) {
           <div class="filter-label" style="margin-bottom: 0.35rem;">Confirmed Starters (${starters.length}/5)</div>
           <div style="display: flex; flex-wrap: wrap; gap: 0.4rem;">
             ${starters.length > 0 ? starters.map(p => `
-              <span class="player-chip" onclick="openPlayerModal('${escapeHtml(p.name)}')" style="cursor: pointer;">
+              <span class="player-chip" onclick="openPlayerModal('${escapeJsAttr(p.name)}')" style="cursor: pointer;">
                 <span class="role-badge">${escapeHtml(p.role_pref)}</span>
                 <strong>${escapeHtml(p.name)}</strong>
               </span>
@@ -526,7 +531,10 @@ export function renderSessionsTab(data, filters) {
 }
 
 // --- TAB 3: PLAYERS & RADAR MODAL ---
-export function renderPlayersTab(data, filters, playerSort) {
+export function renderPlayersTab(data, filters, playerSort, badgeCatalog = null) {
+  const squadNames = getSquadPlayerNameSet(data);
+  const badgeStats = computeBadgeStats(data.matches || [], {}, squadNames, badgeCatalog, 'count');
+
   let players = (data.players || []).filter(p => {
     if (filters.player !== 'ALL' && p.name !== filters.player) return false;
     if (filters.role !== 'ALL' && p.primary_role !== filters.role && p.secondary_role !== filters.role && p.main_role !== filters.role) return false;
@@ -552,8 +560,17 @@ export function renderPlayersTab(data, filters, playerSort) {
   const cardsGrid = document.getElementById('players-cards-grid');
   cardsGrid.innerHTML = players.map(p => {
     const riotIds = (p.accounts || []).map(a => a.riot_id).filter(Boolean);
+    const pBadges = badgeStats.players.get(p.name);
+    const topPos = pBadges?.topPositive || null;
+    const topStrug = pBadges?.topStruggle || null;
+    const badgeChipsHtml = (topPos || topStrug) ? `
+      <div class="player-badge-summary">
+        ${topPos ? `<span class="highlight-chip positive" title="${escapeHtml(topPos.description)}">${topPos.icon} ${escapeHtml(topPos.name)} <strong>×${topPos.count}</strong></span>` : ''}
+        ${topStrug ? `<span class="highlight-chip struggle" title="${escapeHtml(topStrug.description)}">${topStrug.icon} ${escapeHtml(topStrug.name)} <strong>×${topStrug.count}</strong></span>` : ''}
+      </div>
+    ` : '';
     return `
-      <div class="hex-card interactive" onclick="openPlayerModal('${escapeHtml(p.name)}')">
+      <div class="hex-card interactive" onclick="openPlayerModal('${escapeJsAttr(p.name)}')">
         <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem;">
           <div style="display: flex; align-items: center; gap: 0.75rem;">
             <div class="brand-crest" style="width: 40px; height: 40px; font-size: 1rem;">
@@ -594,6 +611,8 @@ export function renderPlayersTab(data, filters, playerSort) {
           </div>
         </div>
 
+        ${badgeChipsHtml}
+
         <div style="font-size: 0.76rem; color: var(--text-muted);">
           <strong style="color: var(--gold-primary);">Fav Champs:</strong>
           ${(p.fav_champs || []).map(c => `<span class="archetype-tag" style="margin-left: 0.25rem;">${escapeHtml(c)}</span>`).join('')}
@@ -604,7 +623,7 @@ export function renderPlayersTab(data, filters, playerSort) {
 
   const tbody = document.getElementById('players-table-body');
   tbody.innerHTML = players.map((p, idx) => `
-    <tr onclick="openPlayerModal('${escapeHtml(p.name)}')" style="cursor: pointer;">
+    <tr onclick="openPlayerModal('${escapeJsAttr(p.name)}')" style="cursor: pointer;">
       <td><strong>#${idx + 1}</strong></td>
       <td>
         <strong style="color: var(--gold-bright);">${escapeHtml(p.name)}</strong>
@@ -624,10 +643,53 @@ export function renderPlayersTab(data, filters, playerSort) {
   `).join('');
 }
 
-export function openPlayerModal(data, playerName, compareName = '__SQUAD_AVG__') {
+export function openPlayerModal(data, playerName, compareName = '__SQUAD_AVG__', badgeCatalog = null) {
   const players = data.players || [];
   const p = players.find(x => x.name === playerName);
   if (!p) return;
+
+  const squadNames = getSquadPlayerNameSet(data);
+  const badgeStats = computeBadgeStats(data.matches || [], {}, squadNames, badgeCatalog, 'count');
+  const pBadgeSummary = badgeStats.players.get(p.name);
+
+  let badgesBreakdownHtml = '';
+  if (pBadgeSummary && (pBadgeSummary.totalPositive + pBadgeSummary.totalStruggle + pBadgeSummary.totalNeutral) > 0) {
+    const groupHtml = ['positive', 'struggle', 'neutral'].map(cat => {
+      const items = pBadgeSummary.byCategory[cat] || [];
+      if (items.length === 0) return '';
+      const meta = BADGE_CATEGORY_META[cat];
+      const totalInCat = items.reduce((s, x) => s + x.count, 0);
+      return `
+        <div class="modal-badge-group ${cat}">
+          <div class="modal-badge-group-title">
+            <span>${meta.icon} ${meta.label}</span>
+            <span class="modal-badge-total">${totalInCat} earned</span>
+          </div>
+          <div class="modal-badge-list">
+            ${items.map(b => `
+              <div class="modal-badge-item" title="${escapeHtml(b.description)}">
+                <span class="highlight-chip ${cat}">${b.icon} ${escapeHtml(b.name)}</span>
+                <span class="modal-badge-stat"><strong>${b.count}×</strong> <span style="color: var(--text-dim);">(${b.rate}%)</span></span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }).join('');
+    badgesBreakdownHtml = `
+      <div class="hex-card" style="background: rgba(6, 13, 24, 0.72); margin-bottom: 1.25rem;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem;">
+          <h3 style="color: var(--gold-bright); font-size: 1rem; margin: 0;">🏅 Badge Breakdown (${pBadgeSummary.games} Game${pBadgeSummary.games === 1 ? '' : 's'})</h3>
+          <span style="font-size: 0.76rem; color: var(--text-muted);">
+            <strong style="color: var(--cyan-bright);">${pBadgeSummary.totalPositive}</strong> Positive •
+            <strong style="color: #f87171;">${pBadgeSummary.totalStruggle}</strong> Banter •
+            <strong style="color: var(--text-muted);">${pBadgeSummary.totalNeutral}</strong> Neutral
+          </span>
+        </div>
+        <div class="modal-badge-grid">${groupHtml}</div>
+      </div>
+    `;
+  }
 
   const squadBenchmark = computeSquadRoleBenchmark(players);
   const comparePlayer = compareName && compareName !== '__SQUAD_AVG__'
@@ -853,6 +915,8 @@ export function openPlayerModal(data, playerName, compareName = '__SQUAD_AVG__')
       </div>
     </div>
 
+    ${badgesBreakdownHtml}
+
     ${coachingSectionHtml}
 
     <h3 style="color: var(--gold-bright); font-size: 1rem; margin-bottom: 0.55rem;">🐉 Personal Champion Pool</h3>
@@ -898,6 +962,137 @@ export function closePlayerModal() {
   destroyPlayerRadarChart();
   const modal = document.getElementById('player-modal');
   if (modal) modal.classList.remove('open');
+}
+
+// --- TAB 3.5: BADGE LEADERBOARDS ---
+export function renderBadgesTab(data, filters, badgesState = { category: 'ALL', sortBy: 'count' }, badgeCatalog = null) {
+  const kpiGrid = document.getElementById('badges-kpi-grid');
+  const noteEl = document.getElementById('badges-mode-note');
+  const rootEl = document.getElementById('badges-sections-root');
+  if (!kpiGrid || !rootEl) return;
+
+  const squadNames = getSquadPlayerNameSet(data);
+  const sortBy = badgesState?.sortBy === 'rate' ? 'rate' : 'count';
+  const catFilter = badgesState?.category || 'ALL';
+
+  const modeFilteredMatches = (data.matches || []).filter(m => {
+    if (filters.mode !== 'ALL') {
+      const mMode = (m.mode || '').toLowerCase();
+      if (filters.mode === 'Ranked 5s' && !mMode.includes('5s')) return false;
+      if (filters.mode === 'Ranked Flex' && !mMode.includes('flex')) return false;
+      if (filters.mode === 'Normal' && (mMode.includes('5s') || mMode.includes('flex'))) return false;
+    }
+    return true;
+  });
+
+  const stats = computeBadgeStats(modeFilteredMatches, filters, squadNames, badgeCatalog, sortBy);
+
+  if (noteEl) {
+    if (sortBy === 'rate') {
+      noteEl.textContent = `Ranking by % of games earned (requires ≥ ${stats.rateMinGames} matching game${stats.rateMinGames === 1 ? '' : 's'} per player to filter low-sample outliers). Ties share #1 Co-Leader.`;
+      noteEl.style.display = 'block';
+    } else {
+      noteEl.textContent = 'Ranking by total times earned. Ties for #1 are displayed together as Co-Leaders. Click any player name to view their full badge breakdown.';
+      noteEl.style.display = 'block';
+    }
+  }
+
+  kpiGrid.innerHTML = `
+    <div class="kpi-card">
+      <div class="kpi-label">Total Badges Awarded</div>
+      <div class="kpi-value">${stats.totalAwards}</div>
+      <div class="kpi-sub">Across matching squad games</div>
+    </div>
+    <div class="kpi-card cyan-top">
+      <div class="kpi-label">Unique Badges Unlocked</div>
+      <div class="kpi-value">${stats.uniqueBadgesEarned} / ${stats.totalCatalogCount}</div>
+      <div class="kpi-sub">${stats.totalCatalogCount - stats.uniqueBadgesEarned} still unearned</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Most Earned Positive</div>
+      <div class="kpi-value" style="font-size: 1.15rem;">${stats.mostPositive ? `${stats.mostPositive.icon} ${escapeHtml(stats.mostPositive.name)}` : '—'}</div>
+      <div class="kpi-sub">${stats.mostPositive ? `${stats.mostPositive.totalAwarded}× awarded` : 'No positive badges yet'}</div>
+    </div>
+    <div class="kpi-card cyan-top">
+      <div class="kpi-label">Most Earned Banter</div>
+      <div class="kpi-value" style="font-size: 1.15rem;">${stats.mostStruggle ? `${stats.mostStruggle.icon} ${escapeHtml(stats.mostStruggle.name)}` : '—'}</div>
+      <div class="kpi-sub">${stats.mostStruggle ? `${stats.mostStruggle.totalAwarded}× awarded` : 'No banter badges yet'}</div>
+    </div>
+  `;
+
+  const formatMetric = earner => sortBy === 'rate'
+    ? `<strong>${earner.rate}%</strong> <span class="badge-earner-sub">(${earner.count}/${earner.games}G)</span>`
+    : `<strong>${earner.count}×</strong> <span class="badge-earner-sub">(${earner.rate}% of ${earner.games}G)</span>`;
+
+  const categoriesToShow = catFilter === 'ALL' ? ['positive', 'struggle', 'neutral'] : [catFilter];
+
+  rootEl.innerHTML = categoriesToShow.map(cat => {
+    const catMeta = BADGE_CATEGORY_META[cat] || BADGE_CATEGORY_META.neutral;
+    const catBadges = stats.badges
+      .filter(b => b.category === cat)
+      .sort((a, b) => (b.totalAwarded - a.totalAwarded) || a.name.localeCompare(b.name));
+
+    if (catBadges.length === 0) return '';
+
+    const cardsHtml = catBadges.map(badge => {
+      let bodyHtml = '';
+      if (badge.totalAwarded === 0) {
+        bodyHtml = `<div class="badge-empty-note">Not earned yet under the current filters.</div>`;
+      } else if (badge.leaders.length === 0) {
+        bodyHtml = `<div class="badge-empty-note">${badge.totalAwarded}× awarded, but no player has ≥ ${stats.rateMinGames} games for Rate ranking.</div>`;
+      } else {
+        const leaderLabel = badge.leaders.length > 1 ? 'Co-Leaders' : '#1 Leader';
+        const leadersHtml = `
+          <div class="badge-leader-block ${cat}">
+            <div class="badge-leader-eyebrow">${badge.leaders.length > 1 ? '👑 ' + leaderLabel : '👑 ' + leaderLabel}</div>
+            ${badge.leaders.map(ld => `
+              <div class="badge-leader-row">
+                <button type="button" class="badge-player-btn leader" onclick="openPlayerModal('${escapeJsAttr(ld.player)}')">${escapeHtml(ld.player)}</button>
+                <span class="badge-earner-metric">${formatMetric(ld)}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        const runnersHtml = badge.runnersUp.length > 0 ? `
+          <div class="badge-runners-list">
+            ${badge.runnersUp.map((rn, idx) => `
+              <div class="badge-runner-row">
+                <span class="badge-runner-left">
+                  <span class="badge-runner-rank">#${badge.leaders.length + idx + 1}</span>
+                  <button type="button" class="badge-player-btn" onclick="openPlayerModal('${escapeJsAttr(rn.player)}')">${escapeHtml(rn.player)}</button>
+                </span>
+                <span class="badge-earner-metric">${formatMetric(rn)}</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : '';
+        bodyHtml = leadersHtml + runnersHtml;
+      }
+
+      return `
+        <article class="badge-lb-card ${cat}">
+          <div class="badge-lb-header">
+            <div>
+              <div class="badge-lb-title">${badge.icon} ${escapeHtml(badge.name)}</div>
+              <span class="highlight-chip ${cat}" style="margin-top: 0.25rem;">${catMeta.shortLabel}</span>
+            </div>
+            <span class="badge-total-pill">${badge.totalAwarded}×</span>
+          </div>
+          <p class="badge-lb-desc">${escapeHtml(badge.description)}</p>
+          ${bodyHtml}
+        </article>
+      `;
+    }).join('');
+
+    return `
+      <div class="badges-section">
+        <div class="section-header" style="margin-top: 0.5rem;">
+          <h3 class="section-title">${catMeta.icon} ${catMeta.label} (${catBadges.length})</h3>
+        </div>
+        <div class="badges-grid">${cardsHtml}</div>
+      </div>
+    `;
+  }).join('') || '<div class="hex-card empty-state">No badges match the current filters.</div>';
 }
 
 // --- TAB 4: SYNERGIES ---
