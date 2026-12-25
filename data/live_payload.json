@@ -1,0 +1,418 @@
+{
+  "generated_at": "2026-12-25 05:14:36",
+  "github_repo": "",
+  "branding": {
+    "group_name": "5-Stack Squad",
+    "crest": "5S",
+    "roster_role": "LoL Squad",
+    "coordination_channel": "5-stackers",
+    "github_repo": "",
+    "default_mode": "live",
+    "telemetry_endpoint": ""
+  },
+  "has_live_matches": false,
+  "rating_formulas": {
+    "role_weights": {
+      "Top": {
+        "combat": 0.22,
+        "damage": 0.2,
+        "objective": 0.2,
+        "frontline": 0.22,
+        "utility": 0.08,
+        "macro_vision": 0.08
+      },
+      "Jungle": {
+        "combat": 0.22,
+        "damage": 0.14,
+        "objective": 0.3,
+        "frontline": 0.12,
+        "utility": 0.12,
+        "macro_vision": 0.1
+      },
+      "Mid": {
+        "combat": 0.26,
+        "damage": 0.32,
+        "objective": 0.12,
+        "frontline": 0.06,
+        "utility": 0.12,
+        "macro_vision": 0.12
+      },
+      "Bot": {
+        "combat": 0.26,
+        "damage": 0.36,
+        "objective": 0.14,
+        "frontline": 0.04,
+        "utility": 0.06,
+        "macro_vision": 0.14
+      },
+      "Support": {
+        "combat": 0.2,
+        "damage": 0.08,
+        "objective": 0.08,
+        "frontline": 0.12,
+        "utility": 0.28,
+        "macro_vision": 0.24
+      }
+    },
+    "archetype_weights": {
+      "enchanter": {
+        "combat": 0.18,
+        "damage": 0.04,
+        "objective": 0.06,
+        "frontline": 0.06,
+        "utility": 0.4,
+        "macro_vision": 0.26
+      },
+      "catcher": {
+        "combat": 0.2,
+        "damage": 0.08,
+        "objective": 0.08,
+        "frontline": 0.12,
+        "utility": 0.3,
+        "macro_vision": 0.22
+      },
+      "juggernaut": {
+        "combat": 0.22,
+        "damage": 0.22,
+        "objective": 0.24,
+        "frontline": 0.2,
+        "utility": 0.05,
+        "macro_vision": 0.07
+      },
+      "diver": {
+        "combat": 0.26,
+        "damage": 0.22,
+        "objective": 0.18,
+        "frontline": 0.18,
+        "utility": 0.09,
+        "macro_vision": 0.07
+      },
+      "burst": {
+        "combat": 0.26,
+        "damage": 0.36,
+        "objective": 0.1,
+        "frontline": 0.04,
+        "utility": 0.12,
+        "macro_vision": 0.12
+      },
+      "battlemage": {
+        "combat": 0.24,
+        "damage": 0.34,
+        "objective": 0.12,
+        "frontline": 0.1,
+        "utility": 0.1,
+        "macro_vision": 0.1
+      },
+      "artillery": {
+        "combat": 0.22,
+        "damage": 0.4,
+        "objective": 0.12,
+        "frontline": 0.02,
+        "utility": 0.1,
+        "macro_vision": 0.14
+      },
+      "marksman": {
+        "combat": 0.26,
+        "damage": 0.38,
+        "objective": 0.14,
+        "frontline": 0.02,
+        "utility": 0.04,
+        "macro_vision": 0.16
+      },
+      "assassin": {
+        "combat": 0.36,
+        "damage": 0.32,
+        "objective": 0.11,
+        "frontline": 0.04,
+        "utility": 0.07,
+        "macro_vision": 0.1
+      },
+      "skirmisher": {
+        "combat": 0.28,
+        "damage": 0.28,
+        "objective": 0.22,
+        "frontline": 0.1,
+        "utility": 0.04,
+        "macro_vision": 0.08
+      },
+      "vanguard": {
+        "combat": 0.18,
+        "damage": 0.08,
+        "objective": 0.14,
+        "frontline": 0.34,
+        "utility": 0.18,
+        "macro_vision": 0.08
+      },
+      "warden": {
+        "combat": 0.16,
+        "damage": 0.06,
+        "objective": 0.1,
+        "frontline": 0.28,
+        "utility": 0.26,
+        "macro_vision": 0.14
+      },
+      "specialist": {
+        "combat": 0.22,
+        "damage": 0.22,
+        "objective": 0.16,
+        "frontline": 0.12,
+        "utility": 0.14,
+        "macro_vision": 0.14
+      }
+    },
+    "subclass_hierarchy": {
+      "enchanter": "Controller",
+      "catcher": "Controller",
+      "juggernaut": "Fighter",
+      "diver": "Fighter",
+      "burst": "Mage",
+      "battlemage": "Mage",
+      "artillery": "Mage",
+      "marksman": "Marksman",
+      "assassin": "Slayer",
+      "skirmisher": "Slayer",
+      "vanguard": "Tank",
+      "warden": "Tank",
+      "specialist": "Specialist"
+    },
+    "subclass_display_names": {
+      "enchanter": "Enchanter",
+      "catcher": "Catcher",
+      "juggernaut": "Juggernaut",
+      "diver": "Diver",
+      "burst": "Burst Mage",
+      "battlemage": "Battlemage",
+      "artillery": "Artillery Mage",
+      "marksman": "Marksman",
+      "assassin": "Assassin",
+      "skirmisher": "Skirmisher",
+      "vanguard": "Vanguard",
+      "warden": "Warden",
+      "specialist": "Specialist"
+    },
+    "dpm_benchmarks": {
+      "artillery": 800.0,
+      "marksman": 780.0,
+      "battlemage": 780.0,
+      "burst": 740.0,
+      "assassin": 680.0,
+      "skirmisher": 680.0,
+      "juggernaut": 620.0,
+      "diver": 600.0,
+      "specialist": 600.0,
+      "vanguard": 420.0,
+      "warden": 320.0,
+      "catcher": 320.0,
+      "enchanter": 240.0
+    },
+    "cspm_benchmarks": {
+      "Top": 6.8,
+      "Jungle": 5.8,
+      "Mid": 7.0,
+      "Bot": 7.2,
+      "Support": 1.2
+    },
+    "vspm_benchmarks": {
+      "Top": 0.75,
+      "Jungle": 1.05,
+      "Mid": 0.8,
+      "Bot": 0.75,
+      "Support": 2.1
+    },
+    "badge_catalog": [
+      {
+        "name": "Objective Thief",
+        "category": "positive",
+        "icon": "🎯",
+        "description": "Stole Baron, Dragon, or another epic monster."
+      },
+      {
+        "name": "Untouchable",
+        "category": "positive",
+        "icon": "👻",
+        "description": "0 deaths with 5+ takedowns (rating 55+)."
+      },
+      {
+        "name": "Clutch Guardian",
+        "category": "positive",
+        "icon": "🫶",
+        "description": "Saved allies from death 2+ times (rating 55+)."
+      },
+      {
+        "name": "Ace in Defeat",
+        "category": "positive",
+        "icon": "💎",
+        "description": "Earned a 78+ rating in a loss."
+      },
+      {
+        "name": "Lane Bully",
+        "category": "positive",
+        "icon": "🥊",
+        "description": "3+ solo kills or dominant CS/gold laning lead."
+      },
+      {
+        "name": "Playmaker",
+        "category": "positive",
+        "icon": "⚡",
+        "description": "10+ pick/CC kills, or high CC/min with 55%+ KP."
+      },
+      {
+        "name": "Siege Master",
+        "category": "positive",
+        "icon": "🏰",
+        "description": "10k+ turret dmg, or top turret dmg (5k+) & 3+ turrets."
+      },
+      {
+        "name": "Objective Commander",
+        "category": "positive",
+        "icon": "🐉",
+        "description": "3+ epic monsters with 15k+ obj dmg (or Jungle)."
+      },
+      {
+        "name": "Hypercarry DPS",
+        "category": "positive",
+        "icon": "🔥",
+        "description": "Damage pillar ≥ 82 and 3.5+ KDA on a damage subclass."
+      },
+      {
+        "name": "Unkillable Frontline",
+        "category": "positive",
+        "icon": "🛡️",
+        "description": "Frontline pillar ≥ 82 with ≤ 2.2 deaths/10m."
+      },
+      {
+        "name": "Peel & Enchanter Carry",
+        "category": "positive",
+        "icon": "✨",
+        "description": "6k+ heal/shield (or 220+/min on Support/Enchanter/Warden)."
+      },
+      {
+        "name": "Vision Oracle",
+        "category": "positive",
+        "icon": "👁️",
+        "description": "Support with vision pillar ≥ 82 and 2.2+ vision/min."
+      },
+      {
+        "name": "Map Omnipresence",
+        "category": "positive",
+        "icon": "🌐",
+        "description": "70%+ kill participation with 2.5+ KDA."
+      },
+      {
+        "name": "Backpack",
+        "category": "struggle",
+        "icon": "🎒",
+        "description": "Won the game with a rating below 55."
+      },
+      {
+        "name": "Carry Abandoner",
+        "category": "struggle",
+        "icon": "🏃",
+        "description": "Roaming Support in a loss while Bot struggled (< 55)."
+      },
+      {
+        "name": "Free Ward Hoarder",
+        "category": "struggle",
+        "icon": "📦",
+        "description": "Support with under 1.35 vision score/min."
+      },
+      {
+        "name": "Limit Tester",
+        "category": "struggle",
+        "icon": "🎲",
+        "description": "Rating < 55 with 2.8+ deaths/10m and 18%+ dmg share."
+      },
+      {
+        "name": "Damage Sponge",
+        "category": "struggle",
+        "icon": "🧽",
+        "description": "Rating < 55 with 2.5+ deaths/10m and high dmg taken."
+      },
+      {
+        "name": "Grey Screen Tourist",
+        "category": "struggle",
+        "icon": "💀",
+        "description": "Rating < 55 with 2.8+ deaths/10m."
+      },
+      {
+        "name": "AFK Farming",
+        "category": "struggle",
+        "icon": "🌾",
+        "description": "Rating < 55 with < 35% KP and 5.5+ CS/min (non-Support)."
+      },
+      {
+        "name": "Pacifist",
+        "category": "struggle",
+        "icon": "🕊️",
+        "description": "Rating < 55 on a damage subclass with < 13% dmg share."
+      },
+      {
+        "name": "Solid Contributor",
+        "category": "neutral",
+        "icon": "✅",
+        "description": "Rating 65+ without a standout feat."
+      },
+      {
+        "name": "One Teammate of All Time",
+        "category": "neutral",
+        "icon": "😐",
+        "description": "Rating 55–64 without a standout or struggle badge."
+      }
+    ]
+  },
+  "dataset": {
+    "is_demo": false,
+    "group_name": "5-Stack Squad",
+    "kpis": {
+      "total_matches": 0,
+      "remakes": 0,
+      "wins": 0,
+      "losses": 0,
+      "win_rate": 0.0,
+      "streak_type": "NONE",
+      "streak_count": 0,
+      "active_sessions_count": 0,
+      "total_sessions_count": 0
+    },
+    "sessions": [],
+    "matches": [],
+    "remake_matches": [],
+    "players": [],
+    "synergies": {
+      "botlane": [],
+      "mid_jungle": [],
+      "top_jungle": [],
+      "support_jungle": []
+    },
+    "champions": [],
+    "archetypes": [],
+    "role_distribution": {
+      "Top": {
+        "games": 0,
+        "wins": 0
+      },
+      "Jungle": {
+        "games": 0,
+        "wins": 0
+      },
+      "Mid": {
+        "games": 0,
+        "wins": 0
+      },
+      "Bot": {
+        "games": 0,
+        "wins": 0
+      },
+      "Support": {
+        "games": 0,
+        "wins": 0
+      }
+    },
+    "squad_coaching": {
+      "games_analyzed": 0,
+      "squad_appearances": 0,
+      "avg_death_penalty": 0.0,
+      "top_leaks": []
+    }
+  }
+}
