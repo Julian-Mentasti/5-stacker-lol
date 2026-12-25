@@ -31,10 +31,9 @@ class TestGcpOneClickDeployment(unittest.TestCase):
         self.assertIn('--boot-disk-size="30GB"', deploy_sh)
         self.assertIn('--boot-disk-type="pd-standard"', deploy_sh)
         self.assertIn("roles/secretmanager.secretAccessor", deploy_sh)
-        # Firewall rule must require explicit --source-ranges and reject wildcard public CIDRs
+        # Firewall rule must require explicit --source-ranges validated as /16-/32 IPv4 CIDRs
         self.assertIn('--source-ranges="$DASHBOARD_SOURCE_RANGES"', deploy_sh)
-        self.assertIn('",0.0.0.0/0,"', deploy_sh)
-        self.assertIn('",::/0,"', deploy_sh)
+        self.assertIn("validate_dashboard_source_ranges", deploy_sh)
         # Existing optional secrets must bind secretAccessor and verify an enabled version before referencing
         self.assertIn("bind_existing_secret_if_usable", deploy_sh)
         self.assertIn('--filter="state=ENABLED"', deploy_sh)
@@ -163,6 +162,80 @@ fi
 '''
         res = subprocess.run([bash, "-c", probe], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, f"get_secret_strict check failed: {res.stderr}")
+
+    def test_deploy_validate_dashboard_source_ranges_rejects_malformed_and_broad_cidrs(self):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash not available on host")
+
+        probe = r'''
+set -euo pipefail
+source <(sed -n '/^validate_dashboard_source_ranges()/,/^}/p' deploy/gcp/deploy.sh)
+
+# Valid /16-/32 IPv4 CIDRs
+validate_dashboard_source_ranges "203.0.113.10/32"
+validate_dashboard_source_ranges "198.51.100.0/24, 203.0.113.10/32"
+validate_dashboard_source_ranges "10.20.0.0/16"
+
+# Malformed, wildcard, and split-wildcard bypass CIDRs must fail
+for bad in \
+  "" \
+  "203.0.113.10" \
+  "not-a-cidr" \
+  "999.0.0.1/32" \
+  "203.0.113.10/33" \
+  "203.0.113.10/32," \
+  "0.0.0.0/0" \
+  "::/0" \
+  "0.0.0.0/1,128.0.0.0/1" \
+  "10.0.0.0/8"; do
+  if validate_dashboard_source_ranges "$bad"; then
+    echo "ERROR: expected rejection for '$bad'" >&2
+    exit 1
+  fi
+done
+'''
+        res = subprocess.run([bash, "-c", probe], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"CIDR validation check failed: {res.stderr}")
+
+    def test_deploy_bind_existing_secret_returns_failure_when_iam_binding_fails(self):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash not available on host")
+
+        probe = r'''
+set -euo pipefail
+source <(sed -n '/^bind_existing_secret_if_usable()/,/^}/p' deploy/gcp/deploy.sh)
+PROJECT_ID="demo-proj"
+SA_EMAIL="five-stacker-bot@demo-proj.iam.gserviceaccount.com"
+
+gcloud() {
+  if [[ "$1" == "secrets" && "$2" == "describe" ]]; then
+    return 0
+  elif [[ "$1" == "secrets" && "$2" == "versions" ]]; then
+    printf 'projects/demo-proj/secrets/five-stacker-riot-key/versions/1\n'
+    return 0
+  elif [[ "$1" == "secrets" && "$2" == "add-iam-policy-binding" ]]; then
+    return "$MOCK_IAM_RC"
+  fi
+  return 1
+}
+
+# Simulate elif condition (where set -e is disabled inside the function body)
+MOCK_IAM_RC=1
+if bind_existing_secret_if_usable "five-stacker-riot-key" 2>/dev/null; then
+  echo "ERROR: expected failure when IAM binding fails" >&2
+  exit 1
+fi
+
+MOCK_IAM_RC=0
+if ! bind_existing_secret_if_usable "five-stacker-riot-key"; then
+  echo "ERROR: expected success when IAM binding succeeds" >&2
+  exit 1
+fi
+'''
+        res = subprocess.run([bash, "-c", probe], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"bind_existing_secret_if_usable check failed: {res.stderr}")
 
 
 if __name__ == "__main__":

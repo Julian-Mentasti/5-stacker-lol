@@ -108,30 +108,69 @@ RIOT_REGION="${RIOT_REGION:-americas}"
 read -rp "GitHub Repo for Pages/Feedback (owner/repo, optional) []: " GITHUB_REPO
 GITHUB_REPO="${GITHUB_REPO:-}"
 
+validate_dashboard_source_ranges() {
+  local raw="$1"
+  local cleaned="${raw//[[:space:]]/}"
+  if [[ -z "$cleaned" ]]; then
+    return 1
+  fi
+  # Reject leading/trailing or empty comma segments
+  if [[ "$cleaned" == ,* || "$cleaned" == *, || "$cleaned" == *,,* ]]; then
+    return 1
+  fi
+
+  local IFS=','
+  local -a cidrs
+  read -r -a cidrs <<< "$cleaned"
+  if [[ "${#cidrs[@]}" -eq 0 ]]; then
+    return 1
+  fi
+
+  local cidr o1 o2 o3 o4 prefix octet
+  for cidr in "${cidrs[@]}"; do
+    if [[ ! "$cidr" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/([0-9]{1,2})$ ]]; then
+      return 1
+    fi
+    o1="${BASH_REMATCH[1]}"
+    o2="${BASH_REMATCH[2]}"
+    o3="${BASH_REMATCH[3]}"
+    o4="${BASH_REMATCH[4]}"
+    prefix="${BASH_REMATCH[5]}"
+
+    for octet in "$o1" "$o2" "$o3" "$o4"; do
+      if [[ "$octet" =~ ^0[0-9]+$ ]] || (( 10#$octet < 0 || 10#$octet > 255 )); then
+        return 1
+      fi
+    done
+    # Require /16..32 to prevent wildcard or split-internet ranges (e.g. 0.0.0.0/0, 0.0.0.0/1,128.0.0.0/1)
+    if [[ "$prefix" =~ ^0[0-9]+$ ]] || (( 10#$prefix < 16 || 10#$prefix > 32 )); then
+      return 1
+    fi
+  done
+  return 0
+}
+
 DASHBOARD_LOCAL_SERVER="false"
 DASHBOARD_SOURCE_RANGES=""
 read -rp "Expose built-in web dashboard on port 8080? (y/N) [N]: " EXPOSE_DASH
 if [[ "${EXPOSE_DASH,,}" == "y" || "${EXPOSE_DASH,,}" == "yes" ]]; then
   DASHBOARD_LOCAL_SERVER="true"
   echo ""
-  echo "Note: The built-in dashboard has no authentication. Wildcard CIDRs (0.0.0.0/0, ::/0)"
-  echo "are rejected — restrict port 8080 to trusted IP CIDRs (e.g. 203.0.113.10/32),"
-  echo "or use GitHub Pages for a public privacy-sanitized dashboard."
+  echo "Note: The built-in dashboard has no authentication. Enter valid IPv4 CIDRs with"
+  echo "prefix /16 to /32 (e.g. 203.0.113.10/32). Broad/wildcard ranges (0.0.0.0/0, /1, etc.)"
+  echo "are rejected — use GitHub Pages for a public privacy-sanitized dashboard."
   DETECTED_IP="$(curl -sf --max-time 3 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)"
   DEFAULT_CIDR="${DETECTED_IP:+${DETECTED_IP}/32}"
   while [[ -z "$DASHBOARD_SOURCE_RANGES" ]]; do
     if [[ -n "$DEFAULT_CIDR" ]]; then
-      read -rp "Allowed trusted source CIDR(s) for port 8080 [${DEFAULT_CIDR}]: " INPUT_CIDR
+      read -rp "Allowed trusted IPv4 CIDR(s) for port 8080 [${DEFAULT_CIDR}]: " INPUT_CIDR
       CANDIDATE_CIDRS="${INPUT_CIDR:-$DEFAULT_CIDR}"
     else
-      read -rp "Allowed trusted source CIDR(s) for port 8080 (required, e.g. 203.0.113.10/32): " CANDIDATE_CIDRS
+      read -rp "Allowed trusted IPv4 CIDR(s) for port 8080 (required, e.g. 203.0.113.10/32): " CANDIDATE_CIDRS
     fi
     CANDIDATE_CIDRS="${CANDIDATE_CIDRS//[[:space:]]/}"
-    if [[ -z "$CANDIDATE_CIDRS" ]]; then
-      continue
-    fi
-    if [[ ",${CANDIDATE_CIDRS}," == *",0.0.0.0/0,"* || ",${CANDIDATE_CIDRS}," == *",::/0,"* ]]; then
-      echo "Error: Wildcard public CIDRs (0.0.0.0/0 or ::/0) are not allowed for the unauthenticated dashboard. Enter specific trusted IP CIDRs instead."
+    if ! validate_dashboard_source_ranges "$CANDIDATE_CIDRS"; then
+      echo "Error: Invalid or overly broad CIDR(s). Provide comma-separated IPv4 CIDRs with prefix /16-/32 (e.g. 203.0.113.10/32)."
       continue
     fi
     DASHBOARD_SOURCE_RANGES="$CANDIDATE_CIDRS"
@@ -186,10 +225,13 @@ bind_existing_secret_if_usable() {
   if [[ -z "$enabled_ver" ]]; then
     return 1
   fi
-  gcloud secrets add-iam-policy-binding "$secret_name" \
+  if ! gcloud secrets add-iam-policy-binding "$secret_name" \
     --member="serviceAccount:${SA_EMAIL}" \
     --role="roles/secretmanager.secretAccessor" \
-    --project="$PROJECT_ID" >/dev/null
+    --project="$PROJECT_ID" >/dev/null; then
+    echo "Warning: Could not grant Secret Manager access for existing secret '${secret_name}'; skipping it." >&2
+    return 1
+  fi
   return 0
 }
 
