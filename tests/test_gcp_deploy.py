@@ -31,8 +31,13 @@ class TestGcpOneClickDeployment(unittest.TestCase):
         self.assertIn('--boot-disk-size="30GB"', deploy_sh)
         self.assertIn('--boot-disk-type="pd-standard"', deploy_sh)
         self.assertIn("roles/secretmanager.secretAccessor", deploy_sh)
-        # Firewall rule must require explicit --source-ranges instead of opening 0.0.0.0/0 silently
+        # Firewall rule must require explicit --source-ranges and reject wildcard public CIDRs
         self.assertIn('--source-ranges="$DASHBOARD_SOURCE_RANGES"', deploy_sh)
+        self.assertIn('",0.0.0.0/0,"', deploy_sh)
+        self.assertIn('",::/0,"', deploy_sh)
+        # Existing optional secrets must bind secretAccessor and verify an enabled version before referencing
+        self.assertIn("bind_existing_secret_if_usable", deploy_sh)
+        self.assertIn('--filter="state=ENABLED"', deploy_sh)
         # Non-secret config passed via metadata file (immune to ',' or '@' delimiter splitting)
         self.assertIn("app-config=${TMP_META_CFG}", deploy_sh)
         self.assertNotIn("^@^", deploy_sh)
@@ -117,6 +122,47 @@ fi
 '''
         res = subprocess.run([bash, "-c", probe], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, f"get_meta behavior check failed: {res.stderr}")
+
+    def test_vm_startup_get_secret_strict_fails_on_error_or_empty(self):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash not available on host")
+
+        probe = r'''
+set -euo pipefail
+source <(sed -n '/^get_secret_strict()/,/^}/p' deploy/gcp/vm-startup.sh)
+
+gcloud() {
+  if [[ "$MOCK_SECRET" == "ok" ]]; then
+    printf 'RGAPI-valid'
+    return 0
+  elif [[ "$MOCK_SECRET" == "empty" ]]; then
+    printf ''
+    return 0
+  else
+    return 1
+  fi
+}
+
+# Empty secret name means optional secret was not configured -> succeeds with empty string
+out_skip="$(get_secret_strict "" "RIOT_API_KEY")"
+[[ -z "$out_skip" ]]
+
+MOCK_SECRET=ok out_ok="$(get_secret_strict "five-stacker-riot-key" "RIOT_API_KEY")"
+[[ "$out_ok" == "RGAPI-valid" ]]
+
+if MOCK_SECRET=empty get_secret_strict "five-stacker-riot-key" "RIOT_API_KEY" >/dev/null 2>&1; then
+  echo "ERROR: empty configured secret should fail" >&2
+  exit 1
+fi
+
+if MOCK_SECRET=err get_secret_strict "five-stacker-riot-key" "RIOT_API_KEY" >/dev/null 2>&1; then
+  echo "ERROR: unreadable configured secret should fail" >&2
+  exit 1
+fi
+'''
+        res = subprocess.run([bash, "-c", probe], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"get_secret_strict check failed: {res.stderr}")
 
 
 if __name__ == "__main__":

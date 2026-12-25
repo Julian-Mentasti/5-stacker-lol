@@ -48,6 +48,10 @@ get_secret_strict() {
     echo "[5-Stacker Startup] ERROR: Could not read ${label} from Secret Manager (${secret_name})." >&2
     return 1
   fi
+  if [[ -z "$val" ]]; then
+    echo "[5-Stacker Startup] ERROR: ${label} is empty in Secret Manager (${secret_name})." >&2
+    return 1
+  fi
   printf '%s' "$val"
 }
 

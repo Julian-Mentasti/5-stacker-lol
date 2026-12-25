@@ -114,17 +114,27 @@ read -rp "Expose built-in web dashboard on port 8080? (y/N) [N]: " EXPOSE_DASH
 if [[ "${EXPOSE_DASH,,}" == "y" || "${EXPOSE_DASH,,}" == "yes" ]]; then
   DASHBOARD_LOCAL_SERVER="true"
   echo ""
-  echo "Note: The built-in dashboard has no authentication. Restrict port 8080 to trusted IP CIDRs"
-  echo "(e.g. your home IP like 203.0.113.10/32, comma-separated, or 0.0.0.0/0 to intentionally make it public)."
+  echo "Note: The built-in dashboard has no authentication. Wildcard CIDRs (0.0.0.0/0, ::/0)"
+  echo "are rejected — restrict port 8080 to trusted IP CIDRs (e.g. 203.0.113.10/32),"
+  echo "or use GitHub Pages for a public privacy-sanitized dashboard."
   DETECTED_IP="$(curl -sf --max-time 3 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)"
   DEFAULT_CIDR="${DETECTED_IP:+${DETECTED_IP}/32}"
   while [[ -z "$DASHBOARD_SOURCE_RANGES" ]]; do
     if [[ -n "$DEFAULT_CIDR" ]]; then
-      read -rp "Allowed source CIDR(s) for port 8080 [${DEFAULT_CIDR}]: " INPUT_CIDR
-      DASHBOARD_SOURCE_RANGES="${INPUT_CIDR:-$DEFAULT_CIDR}"
+      read -rp "Allowed trusted source CIDR(s) for port 8080 [${DEFAULT_CIDR}]: " INPUT_CIDR
+      CANDIDATE_CIDRS="${INPUT_CIDR:-$DEFAULT_CIDR}"
     else
-      read -rp "Allowed source CIDR(s) for port 8080 (required, e.g. 203.0.113.10/32): " DASHBOARD_SOURCE_RANGES
+      read -rp "Allowed trusted source CIDR(s) for port 8080 (required, e.g. 203.0.113.10/32): " CANDIDATE_CIDRS
     fi
+    CANDIDATE_CIDRS="${CANDIDATE_CIDRS//[[:space:]]/}"
+    if [[ -z "$CANDIDATE_CIDRS" ]]; then
+      continue
+    fi
+    if [[ ",${CANDIDATE_CIDRS}," == *",0.0.0.0/0,"* || ",${CANDIDATE_CIDRS}," == *",::/0,"* ]]; then
+      echo "Error: Wildcard public CIDRs (0.0.0.0/0 or ::/0) are not allowed for the unauthenticated dashboard. Enter specific trusted IP CIDRs instead."
+      continue
+    fi
+    DASHBOARD_SOURCE_RANGES="$CANDIDATE_CIDRS"
   done
 fi
 
@@ -162,6 +172,27 @@ upsert_secret() {
     --project="$PROJECT_ID" >/dev/null
 }
 
+bind_existing_secret_if_usable() {
+  local secret_name="$1"
+  if ! gcloud secrets describe "$secret_name" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    return 1
+  fi
+  local enabled_ver
+  enabled_ver="$(gcloud secrets versions list "$secret_name" \
+    --filter="state=ENABLED" \
+    --limit=1 \
+    --format="value(name)" \
+    --project="$PROJECT_ID" 2>/dev/null || true)"
+  if [[ -z "$enabled_ver" ]]; then
+    return 1
+  fi
+  gcloud secrets add-iam-policy-binding "$secret_name" \
+    --member="serviceAccount:${SA_EMAIL}" \
+    --role="roles/secretmanager.secretAccessor" \
+    --project="$PROJECT_ID" >/dev/null
+  return 0
+}
+
 echo "[3/5] Storing secrets in GCP Secret Manager..."
 upsert_secret "$SECRET_DISCORD" "$DISCORD_BOT_TOKEN"
 
@@ -169,7 +200,7 @@ SECRET_RIOT_REF=""
 if [[ -n "$RIOT_API_KEY" ]]; then
   upsert_secret "$SECRET_RIOT" "$RIOT_API_KEY"
   SECRET_RIOT_REF="$SECRET_RIOT"
-elif gcloud secrets describe "$SECRET_RIOT" --project="$PROJECT_ID" >/dev/null 2>&1; then
+elif bind_existing_secret_if_usable "$SECRET_RIOT"; then
   SECRET_RIOT_REF="$SECRET_RIOT"
 fi
 
@@ -177,7 +208,7 @@ SECRET_GITHUB_REF=""
 if [[ -n "$GITHUB_TOKEN" ]]; then
   upsert_secret "$SECRET_GITHUB" "$GITHUB_TOKEN"
   SECRET_GITHUB_REF="$SECRET_GITHUB"
-elif gcloud secrets describe "$SECRET_GITHUB" --project="$PROJECT_ID" >/dev/null 2>&1; then
+elif bind_existing_secret_if_usable "$SECRET_GITHUB"; then
   SECRET_GITHUB_REF="$SECRET_GITHUB"
 fi
 
