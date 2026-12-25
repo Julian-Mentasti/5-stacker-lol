@@ -1525,6 +1525,25 @@ class TestAppImprovements(unittest.TestCase):
         )
         self.assertEqual(_pick_single_player_highlight(pos_sol, str_sol, fb_sol, 70.0), "Solid Contributor")
 
+    def test_highlight_badge_catalog_exported_and_complete(self):
+        from rating_engine import HIGHLIGHT_BADGE_CATALOG
+        from export_dashboard import build_dashboard_payload
+
+        names = [b["name"] for b in HIGHLIGHT_BADGE_CATALOG]
+        self.assertEqual(len(names), len(set(names)), "Duplicate badge names in catalog")
+        by_cat = {"positive": 0, "struggle": 0, "neutral": 0}
+        for b in HIGHLIGHT_BADGE_CATALOG:
+            self.assertIn(b["category"], by_cat)
+            self.assertTrue(b["icon"])
+            self.assertTrue(b["description"])
+            by_cat[b["category"]] += 1
+
+        self.assertEqual(by_cat, {"positive": 13, "struggle": 8, "neutral": 2})
+
+        payload = build_dashboard_payload(stats_mgr=self.stats_mgr)
+        self.assertIn("badge_catalog", payload["rating_formulas"])
+        self.assertEqual(len(payload["rating_formulas"]["badge_catalog"]), 23)
+
 
 if __name__ == "__main__":
     unittest.main()

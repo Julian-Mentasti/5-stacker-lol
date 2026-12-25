@@ -34,6 +34,7 @@ from data_manager import (
 from rating_engine import (
     ARCHETYPE_DPM_BENCHMARK,
     ARCHETYPE_PILLAR_WEIGHTS,
+    HIGHLIGHT_BADGE_CATALOG,
     ROLE_CSPM_BENCHMARK,
     ROLE_PILLAR_WEIGHTS,
     ROLE_VSPM_BENCHMARK,
@@ -850,6 +851,7 @@ def build_dashboard_payload(stats_mgr: Optional[StatsManager] = None, filepath: 
             "dpm_benchmarks": ARCHETYPE_DPM_BENCHMARK,
             "cspm_benchmarks": ROLE_CSPM_BENCHMARK,
             "vspm_benchmarks": ROLE_VSPM_BENCHMARK,
+            "badge_catalog": HIGHLIGHT_BADGE_CATALOG,
         },
     }
 

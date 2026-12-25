@@ -955,6 +955,36 @@ _DAMAGE_SUBCLASSES = (
     "assassin", "skirmisher", "juggernaut", "diver", "specialist",
 )
 
+# Canonical highlight badge catalog shared with export_dashboard.py and the web dashboard.
+HIGHLIGHT_BADGE_CATALOG: List[Dict[str, str]] = [
+    # Positive Standout Badges (13)
+    {"name": "Objective Thief", "category": "positive", "icon": "🎯", "description": "Stole Baron, Dragon, or another epic monster."},
+    {"name": "Untouchable", "category": "positive", "icon": "👻", "description": "0 deaths with 5+ takedowns (rating 55+)."},
+    {"name": "Clutch Guardian", "category": "positive", "icon": "🫶", "description": "Saved allies from death 2+ times (rating 55+)."},
+    {"name": "Ace in Defeat", "category": "positive", "icon": "💎", "description": "Earned a 78+ rating in a loss."},
+    {"name": "Lane Bully", "category": "positive", "icon": "🥊", "description": "3+ solo kills or dominant CS/gold laning lead."},
+    {"name": "Playmaker", "category": "positive", "icon": "⚡", "description": "10+ pick/CC kills, or high CC/min with 55%+ KP."},
+    {"name": "Siege Master", "category": "positive", "icon": "🏰", "description": "10k+ turret dmg, or top turret dmg (5k+) & 3+ turrets."},
+    {"name": "Objective Commander", "category": "positive", "icon": "🐉", "description": "3+ epic monsters with 15k+ obj dmg (or Jungle)."},
+    {"name": "Hypercarry DPS", "category": "positive", "icon": "🔥", "description": "Damage pillar ≥ 82 and 3.5+ KDA on a damage subclass."},
+    {"name": "Unkillable Frontline", "category": "positive", "icon": "🛡️", "description": "Frontline pillar ≥ 82 with ≤ 2.2 deaths/10m."},
+    {"name": "Peel & Enchanter Carry", "category": "positive", "icon": "✨", "description": "6k+ heal/shield (or 220+/min on Support/Enchanter/Warden)."},
+    {"name": "Vision Oracle", "category": "positive", "icon": "👁️", "description": "Support with vision pillar ≥ 82 and 2.2+ vision/min."},
+    {"name": "Map Omnipresence", "category": "positive", "icon": "🌐", "description": "70%+ kill participation with 2.5+ KDA."},
+    # Banter / Struggle Badges (8)
+    {"name": "Backpack", "category": "struggle", "icon": "🎒", "description": "Won the game with a rating below 55."},
+    {"name": "Carry Abandoner", "category": "struggle", "icon": "🏃", "description": "Roaming Support in a loss while Bot struggled (< 55)."},
+    {"name": "Free Ward Hoarder", "category": "struggle", "icon": "📦", "description": "Support with under 1.35 vision score/min."},
+    {"name": "Limit Tester", "category": "struggle", "icon": "🎲", "description": "Rating < 55 with 2.8+ deaths/10m and 18%+ dmg share."},
+    {"name": "Damage Sponge", "category": "struggle", "icon": "🧽", "description": "Rating < 55 with 2.5+ deaths/10m and high dmg taken."},
+    {"name": "Grey Screen Tourist", "category": "struggle", "icon": "💀", "description": "Rating < 55 with 2.8+ deaths/10m."},
+    {"name": "AFK Farming", "category": "struggle", "icon": "🌾", "description": "Rating < 55 with < 35% KP and 5.5+ CS/min (non-Support)."},
+    {"name": "Pacifist", "category": "struggle", "icon": "🕊️", "description": "Rating < 55 on a damage subclass with < 13% dmg share."},
+    # Neutral Fallback Badges (2)
+    {"name": "Solid Contributor", "category": "neutral", "icon": "✅", "description": "Rating 65+ without a standout feat."},
+    {"name": "One Teammate of All Time", "category": "neutral", "icon": "😐", "description": "Rating 55–64 without a standout or struggle badge."},
+]
+
 
 def _score_player_highlight_candidates(
     role: str,
