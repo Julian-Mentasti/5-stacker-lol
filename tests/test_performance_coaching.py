@@ -275,15 +275,43 @@ class TestPerformanceCoaching(unittest.TestCase):
                     }
                 },
             },
+            {
+                # Legacy timeline stored before the new causal keys existed
+                "match_id": "NA1_TL_LEGACY",
+                "result": "WIN",
+                "duration_min": 31.0,
+                "lineup": {
+                    "Top": {
+                        "player": "João",
+                        "is_squad": True,
+                        "champion": "Ornn",
+                        "kills": 3,
+                        "deaths": 2,
+                        "assists": 8,
+                        "timeline": {
+                            "early_deaths": 0,
+                            "mid_deaths": 1,
+                            "late_deaths": 1,
+                            "pre_objective_deaths": 0,
+                        },
+                    }
+                },
+            },
         ]
         report = build_player_coaching_report("João", matches)
         dp = report["death_profile"]
         self.assertIsNotNone(dp)
-        self.assertEqual(dp["games_with_timeline"], 2)
+        self.assertEqual(dp["games_with_timeline"], 3)
         self.assertEqual(dp["pre_building_deaths_avg"], 1.0)
         self.assertEqual(dp["trade_deaths_avg"], 1.5)
         self.assertEqual(dp["objective_converting_takedowns_avg"], 2.0)
         self.assertEqual(dp["early_roam_takedowns_avg"], 1.0)
+
+        legacy_only = build_player_coaching_report("João", matches[2:])["death_profile"]
+        self.assertIsNone(legacy_only["pre_building_deaths_avg"])
+        self.assertIsNone(legacy_only["trade_deaths_avg"])
+        self.assertIsNone(legacy_only["objective_converting_takedowns_avg"])
+        self.assertIsNone(legacy_only["early_roam_takedowns_avg"])
 
 
 if __name__ == "__main__":
