@@ -34,6 +34,7 @@ from data_manager import (
 from rating_engine import (
     ARCHETYPE_DPM_BENCHMARK,
     ARCHETYPE_PILLAR_WEIGHTS,
+    HIGHLIGHT_BADGE_CATALOG,
     ROLE_CSPM_BENCHMARK,
     ROLE_PILLAR_WEIGHTS,
     ROLE_VSPM_BENCHMARK,
@@ -850,6 +851,7 @@ def build_dashboard_payload(stats_mgr: Optional[StatsManager] = None, filepath: 
             "dpm_benchmarks": ARCHETYPE_DPM_BENCHMARK,
             "cspm_benchmarks": ROLE_CSPM_BENCHMARK,
             "vspm_benchmarks": ROLE_VSPM_BENCHMARK,
+            "badge_catalog": HIGHLIGHT_BADGE_CATALOG,
         },
     }
 
@@ -1085,17 +1087,23 @@ async def sync_live_payload_to_github_pages(
         }
 
 
-def serve_dashboard(output_path: str = DEFAULT_OUTPUT_PATH, port: int = 8080):
-    """Starts a lightweight HTTP server serving the `web/` directory."""
+def serve_dashboard(output_path: str = DEFAULT_OUTPUT_PATH, port: int = 8080, host: str = "0.0.0.0"):
+    """Starts a lightweight multi-threaded HTTP server serving the `web/` directory (no directory listing)."""
     abs_path = os.path.abspath(output_path)
     serve_dir = os.path.dirname(abs_path) or "."
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=serve_dir)
 
-    class ReusableTCPServer(socketserver.TCPServer):
+    class StaticDashboardHandler(http.server.SimpleHTTPRequestHandler):
+        def list_directory(self, path):
+            self.send_error(403, "Directory listing is disabled")
+            return None
+
+    handler = functools.partial(StaticDashboardHandler, directory=serve_dir)
+
+    class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
         allow_reuse_address = True
 
-    with ReusableTCPServer(("0.0.0.0", port), handler) as httpd:
-        print(f"[Dashboard] Serving {serve_dir} at http://localhost:{port}")
+    with ReusableThreadingHTTPServer((host, port), handler) as httpd:
+        print(f"[Dashboard] Serving {serve_dir} at http://{host}:{port}")
         httpd.serve_forever()
 
 

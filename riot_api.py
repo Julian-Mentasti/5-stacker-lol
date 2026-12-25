@@ -48,7 +48,6 @@ def is_summoners_rift_queue(queue_id: Optional[int]) -> bool:
         return True
     return int(queue_id) in SUMMONERS_RIFT_QUEUES
 
-
 def _is_position_in_lane(pos_role: str, x: Optional[int], y: Optional[int]) -> bool:
     """
     Approximate Summoner's Rift lane corridor check (map coordinates ~0..14800)
@@ -74,7 +73,6 @@ def _is_any_lane_position(x: Optional[int], y: Optional[int]) -> bool:
         or _is_position_in_lane("MIDDLE", x, y)
         or _is_position_in_lane("BOTTOM", x, y)
     )
-
 
 REMAKE_MAX_DURATION_SEC = 300  # 5 minutes
 
