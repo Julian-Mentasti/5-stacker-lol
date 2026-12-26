@@ -204,6 +204,7 @@ class TestPerformanceCoaching(unittest.TestCase):
 
         # Verify causal timeline averages appear in the Discord embed timeline field
         tl_field = next(f for f in coach_embed.fields if f.name == "⏱️ Laning & Death Timing (Timeline)")
+        self.assertIn("Causal Impact / Game", tl_field.value)
         self.assertIn("Pre-Bldg", tl_field.value)
         self.assertIn("Traded", tl_field.value)
         self.assertIn("Obj-Conv TD", tl_field.value)

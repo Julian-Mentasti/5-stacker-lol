@@ -627,27 +627,45 @@ def rating_to_grade(score: float) -> str:
     return "F"
 
 
+def _signed_diff_score(diff: float, scale: float, center: float = 65.0) -> float:
+    """Maps a signed opponent differential (e.g. gold/XP/damage diff) onto 0-100 around `center`."""
+    if scale <= 0:
+        return center
+    normalized = max(-1.5, min(1.5, diff / scale))
+    return _clamp(center + normalized * 23.0, 15.0, 100.0)
+
+
 def score_player_in_match(
     role: str,
     pdata: dict,
     match_context: Optional[dict] = None,
 ) -> Dict[str, Any]:
     """
-    Computes a holistic 0-100 performance score for a single participant in a match,
-    blending Role weights (55%) and Champion Archetype weights (45%).
-    Gracefully adapts when historical or manual matches have only a subset of fields.
+    Computes a holistic 0-100 game-impact performance score for a single participant,
+    blending Role weights (55%) and Champion Subclass weights (45%).
+
+    Incorporates Match-v5 opponent differentials, gold efficiency, team-relative objective
+    shares, uptime loss (`time_spent_dead`), and Match-v5 Timeline causality (laning diffs
+    at 10m/15m, objective-converting takedowns, early roams, comeback plays, trade deaths,
+    and enemy-objective-costly deaths) when available, while gracefully adapting to minimal
+    historical or manual match records.
     """
     ctx = match_context or {}
     lineup = ctx.get("lineup", {})
     duration_min = float(ctx.get("duration_min") or pdata.get("duration_min") or 30.0)
     duration_min = max(10.0, duration_min)
     is_win = (ctx.get("result") == "WIN")
+    tl = pdata.get("timeline") if isinstance(pdata.get("timeline"), dict) else {}
+    team_objectives = ctx.get("team_objectives") if isinstance(ctx.get("team_objectives"), dict) else {}
+
+    # Normalize role suffixes (e.g. Flex_2 -> Flex) for benchmark lookup
+    base_role = role.split("_", 1)[0] if "_" in role else role
 
     champion = pdata.get("champion", "Unknown")
-    subclasses = get_champion_subclasses(champion, role, pdata)
+    subclasses = get_champion_subclasses(champion, base_role, pdata)
     archetype = subclasses[0]
     secondary_archetype = subclasses[1] if len(subclasses) > 1 else None
-    scoring_subclasses = get_scoring_subclasses(champion, role, pdata)
+    scoring_subclasses = get_scoring_subclasses(champion, base_role, pdata)
     scoring_primary = scoring_subclasses[0]
     parent_class = SUBCLASS_PARENT_CLASS.get(archetype, "Fighter")
     archetype_label = format_archetype_label(archetype, secondary_archetype, scoring_subclasses)
@@ -658,34 +676,77 @@ def score_player_in_match(
     damage = int(pdata.get("damage", 0))
     cs = int(pdata.get("cs", 0))
     vision = int(pdata.get("vision", 0))
+    gold_earned = int(pdata.get("gold_earned", 0))
+
+    # Timeline causal signals (0 when timeline absent)
+    trade_deaths = int(tl.get("trade_deaths", 0))
+    obj_conv_takedowns = int(tl.get("objective_converting_takedowns", 0))
+    early_roam_td = int(tl.get("early_roam_takedowns", 0))
+    deficit_td = int(tl.get("deficit_takedowns", 0))
+    pre_obj_deaths = int(tl.get("pre_objective_deaths", 0))
+    pre_bldg_deaths = int(tl.get("pre_building_deaths", 0))
+    shutdown_earned = int(tl.get("shutdown_gold_earned", 0))
+    shutdown_given = int(tl.get("shutdown_gold_given", 0))
+    late_deaths = int(tl.get("late_deaths", 0))
 
     # Team totals for relative share computation
     if lineup:
         team_kills = sum(int(p.get("kills", 0)) for p in lineup.values() if isinstance(p, dict))
         team_damage = sum(int(p.get("damage", 0)) for p in lineup.values() if isinstance(p, dict))
         team_taken = sum(int(p.get("damage_taken", 0)) for p in lineup.values() if isinstance(p, dict))
+        team_gold = sum(int(p.get("gold_earned", 0)) for p in lineup.values() if isinstance(p, dict))
     else:
         team_kills = max(1, kills + assists)
         team_damage = max(1, damage * 4)
         team_taken = 0
+        team_gold = 0
 
-    # --- Pillar 1: Combat & KDA Efficiency ---
-    kda = (kills + assists) / max(1, deaths)
+    # Game-pace factor (keeps clean low-kill macro wins from being penalized vs. bloody fiestas)
+    total_match_kills = int(ctx.get("total_match_kills", 0))
+    pace_factor = 1.0
+    if total_match_kills > 0:
+        kills_per_min = total_match_kills / duration_min
+        pace_factor = max(0.80, min(1.20, kills_per_min / 1.5))
+
+    # Trade-adjusted deaths: "worth" deaths that win a teamfight/objective count half as harshly
+    effective_deaths = max(0.0, deaths - 0.5 * min(deaths, trade_deaths))
+
+    # --- Pillar 1: Combat & Clutch Playmaking ---
+    kda = (kills + assists) / max(1.0, effective_deaths)
     kp = float(pdata.get("kill_participation") or ((kills + assists) / max(1, team_kills)))
     kp = min(1.0, kp)
     solo_kills = int(pdata.get("solo_kills", 0))
     outnumbered_kills = int(pdata.get("outnumbered_kills", 0))
+    bounty_gold = float(pdata.get("bounty_gold", 0) or shutdown_earned)
+    roam_kills_early = int(pdata.get("roam_kills_early", 0))
+    takedowns_early = int(pdata.get("takedowns_early", 0))
+    first_blood = bool(pdata.get("first_blood_contrib", False))
 
     kda_sub = _ratio_score(kda, target=3.2, max_mult=2.5)
-    kp_target = 0.58 if role in ("Jungle", "Support", "Mid") else 0.48
+    kp_target = 0.58 if base_role in ("Jungle", "Support", "Mid") else 0.48
     kp_sub = _ratio_score(kp, target=kp_target, max_mult=1.45)
-    survival_sub = _clamp(100.0 - (deaths / (duration_min / 5.0)) * 28.0, 20.0, 100.0)
-    playmaking_bonus = min(14.0, solo_kills * 3.5 + outnumbered_kills * 4.5)
 
-    # Carry kill-conversion bonus (carries getting high kill share)
+    time_spent_dead = int(pdata.get("time_spent_dead", 0))
+    if time_spent_dead > 0:
+        dead_pct = time_spent_dead / (duration_min * 60.0)
+        survival_sub = _clamp(100.0 - max(0.0, dead_pct - 0.02) * 420.0, 20.0, 100.0)
+    else:
+        survival_sub = _clamp(100.0 - (effective_deaths / (duration_min / 5.0)) * 24.0, 25.0, 100.0)
+
+    playmaking_bonus = min(
+        16.0,
+        solo_kills * 3.0
+        + outnumbered_kills * 4.0
+        + obj_conv_takedowns * 2.5
+        + deficit_td * 2.0
+        + min(4.0, bounty_gold / 250.0)
+        + (2.5 if first_blood else 0.0)
+        + min(4.0, (early_roam_td + roam_kills_early) * 1.5 + max(0, takedowns_early - 1) * 0.8),
+    )
+
     kill_share = kills / max(1, team_kills)
     carry_kill_bonus = (
-        min(8.0, kill_share * 20.0)
+        min(4.0, kill_share * 12.0)
         if scoring_primary in (
             "marksman", "assassin", "skirmisher", "burst", "battlemage",
             "artillery", "juggernaut", "diver", "specialist",
@@ -694,14 +755,14 @@ def score_player_in_match(
     )
 
     combat_score = _clamp(
-        (kda_sub * 0.44) + (kp_sub * 0.34) + (survival_sub * 0.22) + playmaking_bonus + carry_kill_bonus
+        (kda_sub * 0.36) + (kp_sub * 0.42) + (survival_sub * 0.22) + playmaking_bonus + carry_kill_bonus
     )
 
-    # --- Pillar 2: Damage & Carry Output ---
+    # --- Pillar 2: Damage & Gold Efficiency ---
     has_damage = damage > 0 or team_damage > 0
     if has_damage:
         dpm = damage / duration_min
-        dpm_target = _blend_dpm_benchmark(scoring_subclasses)
+        dpm_target = _blend_dpm_benchmark(scoring_subclasses) * pace_factor
         dpm_sub = _ratio_score(dpm, target=dpm_target, max_mult=1.7)
 
         dmg_share = float(pdata.get("team_damage_pct") or (damage / max(1, team_damage)))
@@ -714,11 +775,41 @@ def score_player_in_match(
         else:
             share_target = 0.10
         share_sub = _ratio_score(dmg_share, target=share_target, max_mult=1.6)
-        damage_score = _clamp(dpm_sub * 0.60 + share_sub * 0.40)
-    else:
-        damage_score = -1.0  # Indicates pillar data not present in minimal record
 
-    # --- Pillar 3: Objective & Structural Pressure ---
+        eff_sub: Optional[float] = None
+        if gold_earned > 0:
+            if team_gold > 0 and dmg_share > 0:
+                gold_share = gold_earned / max(1, team_gold)
+                eff_target = 1.12 if scoring_primary in ("marksman", "burst", "battlemage", "artillery", "assassin") else (
+                    0.95 if scoring_primary in ("skirmisher", "juggernaut", "diver", "specialist") else 0.65
+                )
+                eff_sub = _ratio_score(dmg_share / max(0.05, gold_share), target=eff_target, max_mult=1.65)
+            else:
+                dmg_per_1k_gold = damage / max(1.0, gold_earned / 1000.0)
+                dpg_target = 1900.0 if scoring_primary in ("marksman", "burst", "battlemage", "artillery", "assassin") else (
+                    1600.0 if scoring_primary in ("skirmisher", "juggernaut", "diver", "specialist") else 1000.0
+                )
+                eff_sub = _ratio_score(dmg_per_1k_gold, target=dpg_target, max_mult=1.75)
+
+        opp_dmg_diff = pdata.get("opp_damage_diff")
+        opp_dmg_sub = (
+            _signed_diff_score(float(opp_dmg_diff), scale=max(4000.0, dpm_target * duration_min * 0.30))
+            if isinstance(opp_dmg_diff, (int, float))
+            else None
+        )
+
+        if eff_sub is not None and opp_dmg_sub is not None:
+            damage_score = _clamp(dpm_sub * 0.35 + share_sub * 0.25 + eff_sub * 0.25 + opp_dmg_sub * 0.15)
+        elif eff_sub is not None:
+            damage_score = _clamp(dpm_sub * 0.42 + share_sub * 0.30 + eff_sub * 0.28)
+        elif opp_dmg_sub is not None:
+            damage_score = _clamp(dpm_sub * 0.45 + share_sub * 0.35 + opp_dmg_sub * 0.20)
+        else:
+            damage_score = _clamp(dpm_sub * 0.60 + share_sub * 0.40)
+    else:
+        damage_score = -1.0
+
+    # --- Pillar 3: Objective & Structural Impact ---
     turret_dmg = int(pdata.get("turret_damage", 0))
     obj_dmg = int(pdata.get("objective_damage", 0))
     turret_takedowns = int(pdata.get("turret_takedowns", 0))
@@ -728,26 +819,55 @@ def score_player_in_match(
     heralds = int(pdata.get("rift_herald_takedowns", 0))
     grubs = int(pdata.get("void_monster_kills", 0))
     steals = int(pdata.get("objectives_stolen", 0))
+    first_tower = bool(pdata.get("first_tower_contrib", False))
 
-    has_objectives = any(x > 0 for x in (turret_dmg, obj_dmg, turret_takedowns, dragons, barons, heralds, grubs, steals))
-    if has_objectives:
+    has_objectives = any(x > 0 for x in (turret_dmg, obj_dmg, turret_takedowns, dragons, barons, heralds, grubs, steals)) or first_tower
+    has_riot_obj_fields = bool(pdata.get("has_riot_objective_fields", False))
+    is_summoners_rift = ctx.get("is_summoners_rift", True)
+    if has_objectives or (has_riot_obj_fields and is_summoners_rift):
         is_structural_focus = scoring_primary in ("juggernaut", "skirmisher")
+        struct_raw = turret_dmg + (turret_takedowns * 1500) + (turret_plates * 600) + (2200 if first_tower else 0)
         struct_pts = _ratio_score(
-            turret_dmg + (turret_takedowns * 1500) + (turret_plates * 600),
+            struct_raw,
             target=5500.0 if is_structural_focus else 3800.0,
             max_mult=2.0,
         )
+        team_towers = int(team_objectives.get("towers", 0))
+        if team_towers >= 2:
+            tower_share_sub = _ratio_score(
+                turret_takedowns / team_towers,
+                target=0.45 if (is_structural_focus or base_role in ("Top", "Bot")) else 0.30,
+                max_mult=1.6,
+            )
+            struct_pts = _clamp(struct_pts * 0.65 + tower_share_sub * 0.35)
+
         monster_pts = _ratio_score(
             obj_dmg + (dragons * 3500) + (barons * 5000) + (heralds * 3000) + (grubs * 1200) + (steals * 6000),
-            target=18000.0 if role == "Jungle" else 6500.0,
+            target=18000.0 if base_role == "Jungle" else 6500.0,
             max_mult=1.9,
         )
-        if role == "Jungle":
-            objective_score = _clamp(monster_pts * 0.72 + struct_pts * 0.28)
-        elif is_structural_focus or role == "Top":
-            objective_score = _clamp(struct_pts * 0.72 + monster_pts * 0.28)
+        team_epics = (
+            int(team_objectives.get("dragons", 0))
+            + int(team_objectives.get("barons", 0))
+            + int(team_objectives.get("heralds", 0))
+        )
+        if team_epics >= 2:
+            player_epics = dragons + barons + heralds
+            epic_share_sub = _ratio_score(
+                player_epics / team_epics,
+                target=0.75 if base_role == "Jungle" else 0.45,
+                max_mult=1.35,
+            )
+            monster_pts = _clamp(monster_pts * 0.55 + epic_share_sub * 0.45)
+
+        conversion_bonus = min(10.0, obj_conv_takedowns * 2.5)
+
+        if base_role == "Jungle":
+            objective_score = _clamp(monster_pts * 0.72 + struct_pts * 0.28 + conversion_bonus)
+        elif is_structural_focus or base_role == "Top":
+            objective_score = _clamp(struct_pts * 0.72 + monster_pts * 0.28 + conversion_bonus)
         else:
-            objective_score = _clamp(struct_pts * 0.55 + monster_pts * 0.45)
+            objective_score = _clamp(struct_pts * 0.55 + monster_pts * 0.45 + conversion_bonus)
     else:
         objective_score = -1.0
 
@@ -756,13 +876,13 @@ def score_player_in_match(
     dmg_mitigated = int(pdata.get("damage_mitigated", 0))
     taken_pct = float(pdata.get("damage_taken_pct") or (dmg_taken / max(1, team_taken) if team_taken > 0 else 0.0))
 
-    has_frontline = (dmg_taken > 0 or dmg_mitigated > 0)
+    has_frontline = (dmg_taken > 0 or dmg_mitigated > 0) or bool(pdata.get("has_riot_frontline_fields", False))
     if has_frontline:
         mit_per_min = dmg_mitigated / duration_min
         mit_target = 900.0 if scoring_primary in ("vanguard", "warden", "juggernaut", "diver") else 450.0
         mit_sub = _ratio_score(mit_per_min, target=mit_target, max_mult=2.0)
-        taken_sub = _ratio_score(taken_pct, target=0.24 if role in ("Top", "Jungle") else 0.16, max_mult=1.6)
-        tank_efficiency = _ratio_score((dmg_taken + dmg_mitigated) / max(1, deaths), target=9500.0, max_mult=2.0)
+        taken_sub = _ratio_score(taken_pct, target=0.24 if base_role in ("Top", "Jungle") else 0.16, max_mult=1.6)
+        tank_efficiency = _ratio_score((dmg_taken + dmg_mitigated) / max(1.0, effective_deaths), target=9500.0, max_mult=2.0)
         frontline_score = _clamp(mit_sub * 0.45 + taken_sub * 0.25 + tank_efficiency * 0.30)
     else:
         frontline_score = -1.0
@@ -773,8 +893,9 @@ def score_player_in_match(
     ally_saves = int(pdata.get("save_ally_from_death", 0))
     immob_kills = int(pdata.get("immobilize_and_kill_with_ally", 0))
     pick_kills = int(pdata.get("pick_kill_with_ally", 0))
+    knock_kills = int(pdata.get("knock_into_team_kills", 0))
 
-    has_utility = any(x > 0 for x in (cc_score, heal_shield, ally_saves, immob_kills, pick_kills))
+    has_utility = any(x > 0 for x in (cc_score, heal_shield, ally_saves, immob_kills, pick_kills, knock_kills))
     if has_utility:
         cc_sub = _ratio_score(
             cc_score / duration_min,
@@ -786,7 +907,15 @@ def score_player_in_match(
             target=320.0 if scoring_primary == "enchanter" else (160.0 if scoring_primary == "warden" else 90.0),
             max_mult=2.0,
         )
-        setup_sub = _ratio_score(immob_kills * 1.5 + pick_kills * 1.5 + ally_saves * 3.0 + assists * 0.5, target=14.0, max_mult=1.8)
+        setup_raw = (
+            immob_kills * 1.5
+            + pick_kills * 1.5
+            + knock_kills * 2.5
+            + ally_saves * 3.0
+            + early_roam_td * 1.5
+            + assists * 0.5
+        )
+        setup_sub = _ratio_score(setup_raw, target=14.0, max_mult=1.8)
         if scoring_primary == "enchanter":
             utility_score = _clamp(hs_sub * 0.50 + setup_sub * 0.35 + cc_sub * 0.15)
         elif scoring_primary == "warden":
@@ -795,37 +924,83 @@ def score_player_in_match(
             utility_score = _clamp(cc_sub * 0.45 + setup_sub * 0.40 + hs_sub * 0.15)
         else:
             utility_score = _clamp(setup_sub * 0.50 + cc_sub * 0.35 + hs_sub * 0.15)
-    elif role == "Support" or assists > 0:
-        # Fallback utility estimation from assists & KP when detailed Riot fields are absent
+    elif base_role == "Support" or assists > 0:
         utility_score = _clamp(_ratio_score(assists / (duration_min / 10.0), target=4.5, max_mult=1.8) * 0.65 + kp_sub * 0.35)
     else:
         utility_score = -1.0
 
-    # --- Pillar 6: Vision, Economy & Lane Dominance ---
-    has_macro = (cs > 0 or vision > 0 or pdata.get("gold_earned", 0) > 0)
+    # --- Pillar 6: Map Control, Laning Agency & Economy ---
+    has_macro = (cs > 0 or vision > 0 or gold_earned > 0 or bool(tl))
     if has_macro:
         cspm = cs / duration_min
         vspm = vision / duration_min
-        cspm_sub = _ratio_score(cspm, target=ROLE_CSPM_BENCHMARK.get(role, 6.0), max_mult=1.45)
-        vspm_sub = _ratio_score(vspm, target=ROLE_VSPM_BENCHMARK.get(role, 0.85), max_mult=1.65)
+        cspm_sub = _ratio_score(cspm, target=ROLE_CSPM_BENCHMARK.get(base_role, 6.0), max_mult=1.45)
+        vspm_sub = _ratio_score(vspm, target=ROLE_VSPM_BENCHMARK.get(base_role, 0.85), max_mult=1.65)
+
+        vis_adv = float(pdata.get("vision_adv_lane_opp", 0.0))
+        opp_vis_diff = pdata.get("opp_vision_diff")
+        river_pink = float(pdata.get("river_pink_coverage", 0.0))
+        early_wards_cleared = int(pdata.get("ward_takedowns_early", 0))
+        vision_impact_bonus = 0.0
+        if vis_adv != 0.0:
+            vision_impact_bonus += max(-6.0, min(10.0, vis_adv * 16.0))
+        elif isinstance(opp_vis_diff, (int, float)):
+            vision_impact_bonus += max(-6.0, min(10.0, (opp_vis_diff / max(8.0, duration_min * 0.4)) * 6.0))
+        if river_pink > 0:
+            vision_impact_bonus += min(8.0, river_pink * 22.0)
+        if early_wards_cleared >= 3 or int(pdata.get("wards_killed", 0)) >= 5 or int(pdata.get("control_wards_placed", 0)) >= 3:
+            vision_impact_bonus += 4.0
+        vision_sub = _clamp(vspm_sub + vision_impact_bonus)
+
+        agency_components: List[float] = []
+        gd15 = tl.get("gold_diff_15")
+        gd10 = tl.get("gold_diff_10")
+        xp15 = tl.get("xp_diff_15")
+        xp10 = tl.get("xp_diff_10")
+        if isinstance(gd15, (int, float)):
+            agency_components.append(_signed_diff_score(float(gd15), scale=1200.0))
+        elif isinstance(gd10, (int, float)):
+            agency_components.append(_signed_diff_score(float(gd10), scale=800.0))
+        if isinstance(xp15, (int, float)):
+            agency_components.append(_signed_diff_score(float(xp15), scale=1100.0))
+        elif isinstance(xp10, (int, float)):
+            agency_components.append(_signed_diff_score(float(xp10), scale=700.0))
+
+        opp_gold_diff = pdata.get("opp_gold_diff")
+        if isinstance(opp_gold_diff, (int, float)):
+            agency_components.append(_signed_diff_score(float(opp_gold_diff), scale=2200.0))
+
+        max_lvl_lead = int(pdata.get("max_level_lead", 0))
+        enemy_jng_cs = int(pdata.get("enemy_jungle_cs", 0))
+        if base_role == "Jungle" and enemy_jng_cs > 0:
+            agency_components.append(_ratio_score(enemy_jng_cs, target=12.0, max_mult=2.0))
 
         lane_adv_bonus = 0.0
         if pdata.get("laning_gold_xp_advantage"):
-            lane_adv_bonus += 6.0
+            lane_adv_bonus += 5.0
+        if max_lvl_lead >= 2:
+            lane_adv_bonus += min(5.0, max_lvl_lead * 1.8)
         if float(pdata.get("max_cs_advantage", 0)) >= 25.0:
-            lane_adv_bonus += 4.0
-        if int(pdata.get("wards_killed", 0)) >= 5 or int(pdata.get("control_wards_placed", 0)) >= 3:
-            lane_adv_bonus += 4.0
+            lane_adv_bonus += 3.0
+        if early_roam_td > 0 or roam_kills_early > 0:
+            lane_adv_bonus += min(8.0, (early_roam_td + roam_kills_early) * 3.0)
 
-        if role == "Support":
-            macro_vision_score = _clamp(vspm_sub * 0.85 + cspm_sub * 0.15 + lane_adv_bonus)
+        if agency_components:
+            agency_sub = _clamp((sum(agency_components) / len(agency_components)) + lane_adv_bonus)
+            if base_role == "Support":
+                macro_vision_score = _clamp(vision_sub * 0.65 + agency_sub * 0.35)
+            else:
+                macro_vision_score = _clamp(agency_sub * 0.38 + vision_sub * 0.34 + cspm_sub * 0.28)
         else:
-            macro_vision_score = _clamp(cspm_sub * 0.62 + vspm_sub * 0.38 + lane_adv_bonus)
+            if base_role == "Support":
+                macro_vision_score = _clamp(vision_sub * 0.85 + cspm_sub * 0.15 + lane_adv_bonus)
+            else:
+                macro_vision_score = _clamp(cspm_sub * 0.50 + vision_sub * 0.50 + lane_adv_bonus)
     else:
         macro_vision_score = -1.0
 
     # --- Combine Pillars via 55% Role + 45% Champion Subclass Weights (60/40 for Hybrids) ---
-    role_w = ROLE_PILLAR_WEIGHTS.get(role, ROLE_PILLAR_WEIGHTS["Mid"])
+    role_w = ROLE_PILLAR_WEIGHTS.get(base_role, ROLE_PILLAR_WEIGHTS["Mid"])
     arch_w = _blend_subclass_weights(scoring_subclasses)
 
     raw_pillars = {
@@ -869,24 +1044,37 @@ def score_player_in_match(
         for k, w in raw_active_weights.items()
     }
 
-    # Excess-death liability penalty (especially punishing for carries & high death frequency)
+    # Context-aware death liability penalty:
+    # Trade-adjusted excess death rate + targeted enemy-objective/building throw penalty.
     deaths_per_10m = deaths / (duration_min / 10.0)
+    eff_deaths_per_10m = effective_deaths / (duration_min / 10.0)
     death_penalty = 0.0
-    if deaths_per_10m > 2.0:
-        excess_rate = deaths_per_10m - 2.0
+    if eff_deaths_per_10m > 2.0:
+        excess_rate = eff_deaths_per_10m - 2.0
         if scoring_primary in ("marksman", "burst", "artillery", "assassin"):
-            mult = 6.5
-        elif scoring_primary in ("battlemage", "skirmisher", "specialist"):
             mult = 5.0
+        elif scoring_primary in ("battlemage", "skirmisher", "specialist"):
+            mult = 4.0
         else:
-            mult = 4.5
-        death_penalty = min(14.0, excess_rate * mult)
+            mult = 3.2
+        death_penalty = min(11.0, excess_rate * mult)
+
+    eff_pre_obj = min(deaths, pre_obj_deaths)
+    eff_pre_bldg = min(deaths, pre_bldg_deaths)
+    throw_penalty = 0.0
+    if eff_pre_obj > 0 or eff_pre_bldg > 0:
+        throw_penalty += min(7.0, eff_pre_obj * 2.5 + eff_pre_bldg * 1.2)
+    if shutdown_given >= 500 and min(deaths, late_deaths) >= 1:
+        throw_penalty += min(3.0, (shutdown_given / 500.0) * 1.2)
+    total_death_penalty = min(15.0, death_penalty + throw_penalty)
+
+    impact_bonus = min(3.5, obj_conv_takedowns * 0.7 + deficit_td * 0.6)
 
     outcome_adj = 2.5 if is_win else -1.5
-    raw_final_score = _clamp(base_score - death_penalty + outcome_adj, 15.0, 99.5)
+    raw_final_score = _clamp(base_score - total_death_penalty + impact_bonus + outcome_adj, 15.0, 99.5)
     final_score = round(raw_final_score, 1)
-    role_score = round(_clamp(role_base - death_penalty + outcome_adj, 15.0, 99.5), 1)
-    archetype_score = round(_clamp(arch_base - death_penalty + outcome_adj, 15.0, 99.5), 1)
+    role_score = round(_clamp(role_base - total_death_penalty + impact_bonus + outcome_adj, 15.0, 99.5), 1)
+    archetype_score = round(_clamp(arch_base - total_death_penalty + impact_bonus + outcome_adj, 15.0, 99.5), 1)
 
     # Compute ranked highlight badge candidates (used for single-player & team-unique assignment)
     max_team_turret_dmg = max(
@@ -894,7 +1082,7 @@ def score_player_in_match(
         default=0,
     )
     pos_candidates, struggle_candidates, neutral_fallback = _score_player_highlight_candidates(
-        role=role,
+        role=base_role,
         archetype=scoring_primary,
         pdata=pdata,
         pillars=active_pillars,
@@ -910,10 +1098,10 @@ def score_player_in_match(
     )
     highlight = _pick_single_player_highlight(pos_candidates, struggle_candidates, neutral_fallback, final_score)
 
-    # Compute deterministic per-match coaching diagnostics
     coaching = _build_match_coaching_diagnostics(
-        role=role,
+        role=base_role,
         archetype=scoring_primary,
+        scoring_subclasses=scoring_subclasses,
         pdata=pdata,
         duration_min=duration_min,
         team_kills=team_kills,
@@ -921,6 +1109,8 @@ def score_player_in_match(
         kp_target=kp_target,
         deaths_per_10m=deaths_per_10m,
         death_penalty=death_penalty,
+        throw_penalty=throw_penalty,
+        impact_bonus=impact_bonus,
         outcome_adj=outcome_adj,
         active_pillars=active_pillars,
         norm_weights=norm_weights,
@@ -1308,10 +1498,10 @@ def compute_holistic_pair_synergy(
     """
     Computes a holistic 0-100 pairwise synergy score, tier, and descriptive tag
     for `(role_a, role_b)` using:
-      1. Bayesian-dampened Win Rate (35%)
-      2. Role & Champion-Adjusted Individual Performance Ratings of both partners (30%)
-      3. Position-Pair Specific Coordination & Map Impact (20%)
-      4. Combined Duo KDA & Survival Efficiency (15%)
+      1. Bayesian-dampened Win Rate (42%)
+      2. Role & Champion-Adjusted Individual Performance Ratings of both partners (24%)
+      3. Position-Pair Specific Coordination & Map Impact (14%)
+      4. Combined Duo KDA & Survival Efficiency (20%)
     """
     games = pair_entry["games"]
     wins = pair_entry["wins"]
@@ -1499,6 +1689,9 @@ def _build_match_coaching_diagnostics(
     norm_weights: Dict[str, float],
     final_score: float,
     highlight: str,
+    scoring_subclasses: Optional[Tuple[str, ...]] = None,
+    throw_penalty: float = 0.0,
+    impact_bonus: float = 0.0,
 ) -> Dict[str, Any]:
     """
     Produces a deterministic, transparent per-match coaching breakdown showing:
@@ -1595,7 +1788,7 @@ def _build_match_coaching_diagnostics(
         "assassin", "skirmisher", "juggernaut", "diver", "specialist",
     ):
         dpm = damage / duration_min
-        dpm_target = ARCHETYPE_DPM_BENCHMARK.get(archetype, 600.0)
+        dpm_target = _blend_dpm_benchmark(scoring_subclasses) if scoring_subclasses else ARCHETYPE_DPM_BENCHMARK.get(archetype, 600.0)
         if dpm < dpm_target * 0.78:
             gap_ratio = (dpm_target - dpm) / max(100.0, dpm_target)
             est_gain = round(min(9.5, max(1.8, gap_ratio * 26.0 * max(0.15, norm_weights.get("damage", 0.22)))), 1)
@@ -1713,6 +1906,8 @@ def _build_match_coaching_diagnostics(
 
     return {
         "death_penalty": round(death_penalty, 1),
+        "throw_penalty": round(throw_penalty, 1),
+        "impact_bonus": round(impact_bonus, 1),
         "deaths_per_10m": round(deaths_per_10m, 2),
         "outcome_adj": outcome_adj,
         "pillar_impacts": pillar_impacts,
